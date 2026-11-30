@@ -78,6 +78,11 @@ make lint                 # golangci-lint v2
 
 ### 1. Le bot Telegram
 
+Facultatif si l'interface web est activée (`web.enabled: true`) : sans
+`telegram.chat_id` ni `MAILPILOT_TELEGRAM_TOKEN`, mailpilot tourne en mode
+web seul (tri, résumés et brouillons visibles dans l'interface, aucune
+notification).
+
 1. Dans Telegram, ouvre une conversation avec **@BotFather**, envoie
    `/newbot`, choisis un nom puis un identifiant finissant par `bot`.
 2. BotFather répond avec un jeton du type `123456789:AA…` : c'est
