@@ -129,3 +129,8 @@ func (w webAssistant) Ask(ctx context.Context, q string) (*web.Answer, error) {
 	}
 	return &web.Answer{Text: text, Sources: sources, Found: found}, nil
 }
+
+func (c webComposer) ComposeAI(ctx context.Context, r web.ComposeAIRequest) (string, string, error) {
+	return c.a.WebComposeAI(ctx, app.WebComposeAIRequest{Instructions: r.Instructions, To: r.To, Cc: r.Cc,
+		Subject: r.Subject, Body: r.Body, Forward: r.Forward})
+}

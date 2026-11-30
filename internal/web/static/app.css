@@ -273,3 +273,6 @@ body.wide .list { display: none; }
   .toolbar .move { margin-left: 0; }
   .toast { left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); }
 }
+.ai-compose { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ai-compose .field { flex: 1 1 260px; }
+.ai-compose svg { width: 12px; height: 12px; vertical-align: -1px; }

@@ -175,3 +175,23 @@ func TestWebAskCitesOnlyHits(t *testing.T) {
 	}
 	h.app.asking.Store(false)
 }
+
+func TestWebComposeAI(t *testing.T) {
+	h := newHarness(t)
+	h.prov.draftAnswers = map[string]string{"Rédige l'objet et le corps": `{"subject":"Devis toiture","body":"Bonjour Pierre,\n\nPeux-tu m'envoyer le devis ?\n\nLouis"}`}
+	h.start()
+	subject, body, err := h.app.WebComposeAI(h.ctx, WebComposeAIRequest{Instructions: "demande le devis à Pierre", To: "Pierre <pierre@example.test>"})
+	if err != nil || subject != "Devis toiture" || !strings.Contains(body, "le devis") {
+		t.Fatalf("compose: %q %q %v", subject, body, err)
+	}
+	last := h.prov.calls[len(h.prov.calls)-1]
+	if !strings.Contains(last.Prompt, "pierre@example.test") || !strings.Contains(last.Prompt, "demande le devis à Pierre") {
+		t.Fatalf("prompt:\n%s", last.Prompt)
+	}
+	if h.ops.draftCount() != 0 {
+		t.Fatal("an AI suggestion must not be saved to Drafts")
+	}
+	if _, _, err := h.app.WebComposeAI(h.ctx, WebComposeAIRequest{}); err == nil {
+		t.Fatal("empty instructions must be refused")
+	}
+}

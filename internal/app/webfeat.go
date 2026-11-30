@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Vodki/mailpilot/internal/analysis"
 	"github.com/Vodki/mailpilot/internal/mailbox"
 	"github.com/Vodki/mailpilot/internal/reply"
 	"github.com/Vodki/mailpilot/internal/store"
@@ -287,4 +288,49 @@ func (a *App) WebSendComposition(ctx context.Context, id int64, version int) (st
 	}
 	a.retireComposition(ctx, c)
 	return note, nil
+}
+
+// WebComposeAIRequest asks the LLM to write (or rewrite) a new message or a
+// forward note. Nothing is saved: Louis reviews the text, then saves it.
+type WebComposeAIRequest struct {
+	Instructions string
+	To, Cc       string
+	Subject      string
+	Body         string // current text, reworked when not empty
+	Forward      int64  // forwarded stored message, if any
+}
+
+// WebComposeAI returns a suggested subject and body.
+func (a *App) WebComposeAI(ctx context.Context, r WebComposeAIRequest) (subject, body string, err error) {
+	if a.Paused() {
+		return "", "", ErrWebPaused
+	}
+	in := analysis.ComposeInput{Instructions: strings.TrimSpace(r.Instructions), Subject: r.Subject,
+		Previous: r.Body, Profile: a.profile(), Now: a.now()}
+	for _, s := range []string{r.To, r.Cc} {
+		if l, err := reply.ParseRecipients(s); err == nil {
+			for _, ad := range l {
+				in.Recipients = append(in.Recipients, ad.Email)
+			}
+		}
+	}
+	var pk int64
+	if r.Forward != 0 {
+		m, err := a.st.GetMessage(ctx, r.Forward)
+		if err != nil {
+			return "", "", err
+		}
+		if t := a.latestTriage(ctx, m.ID); t != nil && (t.Category == "spam_probable" || t.AIInstructions()) {
+			return "", "", ErrWebSuspect
+		}
+		e := emailOf(m)
+		in.Source, pk = &e, m.ID
+	}
+	res, attempts, err := a.drafter.Load().Compose(ctx, in)
+	a.recordCalls(ctx, "compose", pk, attempts)
+	if err != nil {
+		return "", "", err
+	}
+	a.audit(ctx, "web", "compose_ai", fmt.Sprintf("forward=%d", r.Forward))
+	return res.Subject, res.Body, nil
 }

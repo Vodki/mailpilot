@@ -244,10 +244,15 @@
         <label class="field"><span>Cc</span><input type="text" name="cc" value="{{.Cc}}" autocomplete="email" maxlength="2000"></label>
         <label class="field"><span>Objet</span><input type="text" name="subject" value="{{.Subject}}" maxlength="500"></label>
         <textarea name="body" rows="12" aria-label="Texte du message" maxlength="100000">{{.Body}}</textarea>
+        <div class="ai-compose">
+          <label class="field"><span><svg aria-hidden="true"><use href="/static/icons.svg#spark"></use></svg> IA</span><input type="text" name="instructions" value="{{.Instructions}}" maxlength="2000" placeholder="{{if .Forward}}Ex. : transfère à Marie en lui demandant de s'en occuper avant vendredi{{else}}Ex. : demande à Pierre le devis pour vendredi, ton cordial{{end}}"></label>
+          <button type="submit" name="op" value="ia" class="tool" formnovalidate>{{if .Body}}Réécrire avec l'IA{{else}}Rédiger avec l'IA{{end}}</button>
+        </div>
+        {{if .Unsaved}}<p class="muted small">Texte proposé par l'IA, pas encore enregistré : relis-le, modifie-le, puis enregistre.</p>{{end}}
         <div class="compose-row"><button type="submit" class="tool">Enregistrer le brouillon</button>
           <span class="muted small">Sépare les adresses par des virgules. Elles sont vérifiées à l'enregistrement.</span></div>
       </form>
-      {{if .ID}}
+      {{if and .ID (not .Unsaved)}}
       <div class="compose-row send-row">
         <form method="post" action="/envoi/preparer" class="send-form"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="kind" value="c"><input type="hidden" name="draft" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
           <button type="submit"{{if .SendBlocked}} disabled{{end}}><svg aria-hidden="true"><use href="/static/icons.svg#send"></use></svg> Envoyer…</button></form>

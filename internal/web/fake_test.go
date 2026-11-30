@@ -161,6 +161,8 @@ type fakeComposer struct {
 	gate  string
 	sends []int64
 	todos map[int64]bool
+	// aiCalls records the requests to the AI writer.
+	aiCalls []ComposeAIRequest
 }
 
 func (c *fakeComposer) Draft(ctx context.Context, r DraftRequest) (int64, error) {
@@ -246,4 +248,9 @@ func mustInt(t *testing.T, s string) int64 {
 		t.Fatal(err)
 	}
 	return n
+}
+
+func (c *fakeComposer) ComposeAI(_ context.Context, r ComposeAIRequest) (string, string, error) {
+	c.aiCalls = append(c.aiCalls, r)
+	return "Objet IA", "Texte de l'IA : " + r.Instructions, nil
 }

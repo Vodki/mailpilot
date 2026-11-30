@@ -48,17 +48,17 @@ type Config struct {
 
 // IMAPConfig describes the monitored mailbox.
 type IMAPConfig struct {
-	Host               string        `yaml:"host"`
-	Port               int           `yaml:"port"`
-	Security           Security      `yaml:"security"`
-	Username           string        `yaml:"username"`
-	Mailbox            string        `yaml:"mailbox"`
-	IdleRefresh        time.Duration `yaml:"idle_refresh"`
-	PollInterval       time.Duration `yaml:"poll_interval"`
-	BootstrapDays      int           `yaml:"bootstrap_days"`
+	Host          string        `yaml:"host"`
+	Port          int           `yaml:"port"`
+	Security      Security      `yaml:"security"`
+	Username      string        `yaml:"username"`
+	Mailbox       string        `yaml:"mailbox"`
+	IdleRefresh   time.Duration `yaml:"idle_refresh"`
+	PollInterval  time.Duration `yaml:"poll_interval"`
+	BootstrapDays int           `yaml:"bootstrap_days"`
 	// TriageSilent also summarizes the mails imported silently (bootstrap,
 	// or received while mailpilot was stopped), without notifying.
-	TriageSilent bool `yaml:"triage_silent"`
+	TriageSilent       bool          `yaml:"triage_silent"`
 	InsecureSkipVerify bool          `yaml:"insecure_skip_verify"`
 	Timeout            time.Duration `yaml:"timeout"`
 	// Folders for drafts and sent copies. Empty: detected with SPECIAL-USE;
