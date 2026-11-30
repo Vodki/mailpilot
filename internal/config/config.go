@@ -56,6 +56,9 @@ type IMAPConfig struct {
 	IdleRefresh        time.Duration `yaml:"idle_refresh"`
 	PollInterval       time.Duration `yaml:"poll_interval"`
 	BootstrapDays      int           `yaml:"bootstrap_days"`
+	// TriageSilent also summarizes the mails imported silently (bootstrap,
+	// or received while mailpilot was stopped), without notifying.
+	TriageSilent bool `yaml:"triage_silent"`
 	InsecureSkipVerify bool          `yaml:"insecure_skip_verify"`
 	Timeout            time.Duration `yaml:"timeout"`
 	// Folders for drafts and sent copies. Empty: detected with SPECIAL-USE;
@@ -180,6 +183,7 @@ func Default() Config {
 			IdleRefresh:   25 * time.Minute,
 			PollInterval:  90 * time.Second,
 			BootstrapDays: 7,
+			TriageSilent:  true,
 			Timeout:       30 * time.Second,
 			SaveSent:      true,
 		},

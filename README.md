@@ -262,7 +262,8 @@ docker compose -f deploy/docker-compose.yml logs -f
 ```
 
 Au premier démarrage, les mails des 7 derniers jours sont importés en
-silence (indexés pour `/ask`, sans notification), puis le bot annonce son
+silence (indexés pour `/ask` et résumés par le LLM, sans notification ;
+`imap.triage_silent: false` pour ne pas les résumer), puis le bot annonce son
 démarrage sur Telegram.
 
 Mise à jour : `git pull`, puis `build` et `up -d` à nouveau. Les

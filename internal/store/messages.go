@@ -347,6 +347,19 @@ func (s *Store) SetState(ctx context.Context, id int64, state, lastErr string) e
 	return err
 }
 
+// RequeueSilentSkipped puts back in the "new" state the messages imported
+// silently without analysis (state skipped, delivery silent, no analysis),
+// so they get summarized. Their delivery stays silent: no notification.
+func (s *Store) RequeueSilentSkipped(ctx context.Context) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE messages SET state = 'new', updated_at = ?
+		WHERE state = 'skipped' AND delivery = 'silent'
+		AND NOT EXISTS (SELECT 1 FROM analyses a WHERE a.message_pk = messages.id)`, ts(time.Now()))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // SetDelivery updates how the message reaches the user.
 func (s *Store) SetDelivery(ctx context.Context, id int64, delivery string) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE messages SET delivery = ?, updated_at = ? WHERE id = ?", delivery, ts(time.Now()), id)
