@@ -78,11 +78,14 @@ type itemVM struct {
 	Pending                     bool // not analysed yet
 	Suspect, Attach, Draft      bool
 	TasksCreated, TasksProposed int
+	Where                       string // search: the folder, when not the inbox
 }
 
 type actionVM struct {
+	ID                             int64
 	Text, Due, Status, StatusClass string
 	Unverified                     bool
+	Decide                         bool // proposed or failed: Louis can add or dismiss it
 }
 
 type addrVM struct{ Name, Email string }
@@ -105,9 +108,12 @@ type paneVM struct {
 	Moves                []folderLink // destinations of "Déplacer"
 	CSRF                 string
 	ListHref             string
-	FromServer           bool // body re-read from the server (purged or unknown)
-	Missing              bool // the server no longer has it at this place
-	ByLoc                bool // actions target Loc (folder page), not the stored id
+	SelfHref             string // this mail in its list
+	FromServer           bool   // body re-read from the server (purged or unknown)
+	Missing              bool   // the server no longer has it at this place
+	ByLoc                bool   // actions target Loc (folder page), not the stored id
+	CanReply             bool
+	Draft                *draftVM
 	From                 addrVM
 	To, Cc               []addrVM
 	Date                 string
@@ -141,6 +147,12 @@ type pageVM struct {
 	MoreHref               string
 	Folders                []folderLink
 	Folder                 string // folder page: its name
+	Composer               *composerVM
+	Query                  string // the search box
+	Search                 *searchVM
+	Answer                 *answerVM
+	Today                  *todayVM
+	CanCompose             bool
 }
 
 type folderLink struct {
@@ -240,7 +252,7 @@ func (s *Server) viewPage(w http.ResponseWriter, r *http.Request, ws *store.WebS
 	partial := r.Header.Get("X-Partial")
 
 	page := pageVM{View: view, ViewTitle: viewTitles[view], CSRF: ws.CSRF, Account: s.cfg.IMAP.Username,
-		Version: s.version, SendEnabled: s.cfg.SMTP.SendEnabled}
+		Version: s.version, SendEnabled: s.cfg.SMTP.SendEnabled, CanCompose: s.comp != nil}
 	page.Title = page.ViewTitle + " · mailpilot"
 
 	if partial == "" || partial == "list" {
@@ -257,16 +269,8 @@ func (s *Server) viewPage(w http.ResponseWriter, r *http.Request, ws *store.WebS
 			page.MoreHref = "/v/" + view + "?avant=" + itoa(items[len(items)-1].ID)
 		}
 		for _, it := range items {
-			vm := itemVM{ID: it.ID, Href: "/v/" + view + "?m=" + itoa(it.ID), FromName: displayName(it.From),
-				Subject: orNoSubject(it.Subject), Time: s.fmtListTime(it.ReceivedAt), Selected: it.ID == selected,
-				Unread: unread != nil && it.UIDValidity == val && unread[it.UID], Attach: it.HasAttachments,
-				Draft: it.HasDraft, TasksCreated: it.TasksCreated, TasksProposed: it.TasksProposed,
-				Suspect: it.AIInstructions || it.Category == "spam_probable"}
-			if it.Analyzed {
-				vm.Prio, vm.PrioLabel, vm.CatLabel, vm.Summary = it.Priority, prioLabels[it.Priority], catLabels[it.Category], it.Summary
-			} else {
-				vm.Pending = it.State == store.StateNew
-			}
+			vm := s.item(it, "/v/"+view+"?m="+itoa(it.ID), val, unread)
+			vm.Selected = it.ID == selected
 			page.Items = append(page.Items, vm)
 		}
 		counts, err := s.st.ViewCounts(ctx, 1, mailbox)
@@ -347,7 +351,7 @@ func (s *Server) pane(r *http.Request, id int64, view string, ws *store.WebSessi
 	}
 	p := &paneVM{ID: m.ID, From: addrVM{Name: m.From.Name, Email: m.From.Email}, To: addrs(m.To), Cc: addrs(m.Cc),
 		Date: s.fmtFullTime(m.ReceivedAt), Subject: orNoSubject(m.Subject), Body: m.TextFull,
-		BodyPurged: m.BodyPurged, HTMLOnly: m.HTMLOnly, BackHref: "/v/" + view, ListHref: "/v/" + view,
+		BodyPurged: m.BodyPurged, HTMLOnly: m.HTMLOnly, BackHref: "/v/" + view, ListHref: "/v/" + view, SelfHref: "/v/" + view + "?m=" + itoa(m.ID),
 		Failed: m.State == store.StateAnalysisFailed,
 		Loc:    Loc{Folder: m.Mailbox, UIDValidity: m.UIDValidity, UID: m.UID}}
 	if p.Body == "" {
@@ -372,6 +376,9 @@ func (s *Server) pane(r *http.Request, id int64, view string, ws *store.WebSessi
 		return nil, err
 	}
 	s.fillActions(r, p, ws)
+	if err := s.fillDraft(ctx, p); err != nil {
+		return nil, err
+	}
 	if m.ThreadID != 0 {
 		thread, err := s.st.ThreadMessages(ctx, m.ThreadID, 20)
 		if err != nil {
@@ -411,7 +418,8 @@ func (s *Server) fillAI(ctx context.Context, p *paneVM, id int64) error {
 	}
 	for _, x := range acts {
 		st := actionStatus[x.Status]
-		vm := actionVM{Text: x.Text, Status: st[0], StatusClass: st[1], Unverified: !x.QuoteVerified}
+		vm := actionVM{ID: x.ID, Text: x.Text, Status: st[0], StatusClass: st[1], Unverified: !x.QuoteVerified,
+			Decide: s.comp != nil && (x.Status == store.ActionProposed || x.Status == store.ActionFailed)}
 		if x.DueDate != "" {
 			if d, err := time.Parse("2006-01-02", x.DueDate); err == nil {
 				vm.Due = strconv.Itoa(d.Day()) + " " + frMonthsShort[d.Month()]

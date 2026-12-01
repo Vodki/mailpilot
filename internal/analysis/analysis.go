@@ -36,10 +36,12 @@ type Prompts struct {
 	TriageSystem string
 	DraftSystem  string
 	AskSystem    string
+	// ComposeSystem writes new messages and forward notes.
+	ComposeSystem string
 }
 
 // promptFiles maps override file names to fields.
-var promptFiles = []string{"triage_system.md", "draft_system.md", "ask_system.md"}
+var promptFiles = []string{"triage_system.md", "draft_system.md", "ask_system.md", "compose_system.md"}
 
 // LoadPrompts returns the embedded prompts, replaced by any file of the same
 // name found in dir (dir may be empty or missing).
@@ -66,7 +68,7 @@ func LoadPrompts(dir string) (Prompts, error) {
 			return Prompts{}, fmt.Errorf("read prompt %s: %w", name, err)
 		}
 	}
-	return Prompts{TriageSystem: vals[0], DraftSystem: vals[1], AskSystem: vals[2]}, nil
+	return Prompts{TriageSystem: vals[0], DraftSystem: vals[1], AskSystem: vals[2], ComposeSystem: vals[3]}, nil
 }
 
 // MustSchema returns an embedded schema.
