@@ -23,9 +23,11 @@ import (
 
 // scriptedProvider answers by looking for a marker in the prompt.
 type scriptedProvider struct {
-	mu      sync.Mutex
-	answers map[string]string // marker -> JSON
-	calls   []llm.Request
+	mu           sync.Mutex
+	answers      map[string]string // marker -> JSON
+	draftAnswers map[string]string
+	askAnswers   []string // consumed in order; the last one repeats
+	calls        []llm.Request
 }
 
 func (p *scriptedProvider) Name() string { return "scripted" }
@@ -34,6 +36,25 @@ func (p *scriptedProvider) Complete(_ context.Context, r llm.Request) (*llm.Resp
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.calls = append(p.calls, r)
+	if r.Task == "ask" {
+		out := `{"answer":"Je ne trouve rien.","cited_refs":[]}`
+		if len(p.askAnswers) > 0 {
+			out = p.askAnswers[0]
+			if len(p.askAnswers) > 1 {
+				p.askAnswers = p.askAnswers[1:]
+			}
+		}
+		return &llm.Response{Output: json.RawMessage(out), Model: "m", CostUSD: 0.01}, nil
+	}
+	if r.Task == "draft" {
+		body := `{"body":"Bonjour,\n\nC'est noté.\n\nLouis"}`
+		for marker, out := range p.draftAnswers {
+			if strings.Contains(r.Prompt, marker) {
+				body = out
+			}
+		}
+		return &llm.Response{Output: json.RawMessage(body), Model: "m", CostUSD: 0.03}, nil
+	}
 	for marker, out := range p.answers {
 		if strings.Contains(r.Prompt, marker) {
 			return &llm.Response{Output: json.RawMessage(out), Model: "m", CostUSD: 0.02, Usage: llm.Usage{InputTokens: 100, OutputTokens: 20}}, nil
@@ -76,6 +97,9 @@ type harness struct {
 	now  time.Time
 	uid  uint32
 	mu   sync.Mutex
+	todo *fakeTodo
+	dir  string
+	ops  *fakeOps
 }
 
 func (h *harness) set(t time.Time) { h.mu.Lock(); h.now = t; h.mu.Unlock() }
@@ -91,6 +115,12 @@ func newHarness(t *testing.T, mut ...func(*config.Config)) *harness {
 	cfg.IMAP.Username = "louis@example.test"
 	cfg.Telegram.ChatID = chatID
 	cfg.Location, _ = time.LoadLocation("Europe/Paris")
+	dir := t.TempDir()
+	cfg.RulesPath = filepath.Join(dir, "rules.yaml")
+	cfg.ProfilePath = filepath.Join(dir, "profile.md")
+	cfg.PromptsDir = filepath.Join(dir, "prompts")
+	// Keep the background scheduler from sending digests during tests.
+	cfg.Digest.Times = []string{"23:59"}
 	for _, m := range mut {
 		m(&cfg)
 	}
@@ -104,12 +134,16 @@ func newHarness(t *testing.T, mut ...func(*config.Config)) *harness {
 	}
 	srv := tgtest.New(t)
 	prompts, _ := analysis.LoadPrompts("")
-	prov := &scriptedProvider{answers: map[string]string{}}
-	h := &harness{t: t, st: st, tg: srv, prov: prov, ctx: ctx, w: &fakeWatcher{}}
+	prov := &scriptedProvider{answers: map[string]string{}, draftAnswers: map[string]string{}}
+	h := &harness{t: t, st: st, tg: srv, prov: prov, ctx: ctx, w: &fakeWatcher{}, todo: &fakeTodo{}, dir: dir, ops: &fakeOps{}}
+	var todo TaskCreator
+	if cfg.Todoist.Enabled {
+		todo = h.todo
+	}
 	h.set(time.Date(2026, 11, 26, 10, 0, 0, 0, cfg.Location))
 	a, err := New(Deps{
 		Config: &cfg, Store: st, Provider: prov, Prompts: prompts,
-		TG:  telegram.New(srv.URL, config.NewSecret("T"), nil),
+		TG: telegram.New(srv.URL, config.NewSecret("T"), nil), Todoist: todo, Ops: h.ops,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Version: "test",
 		Now: h.get,
 	})
@@ -242,7 +276,7 @@ func TestNormalMailGoesToDigest(t *testing.T) {
 }
 
 func TestScheduledDigestOncePerSlot(t *testing.T) {
-	h := newHarness(t)
+	h := newHarness(t, func(c *config.Config) { c.Digest.Times = []string{"08:30", "18:00"} })
 	h.set(time.Date(2026, 11, 26, 7, 0, 0, 0, h.app.cfg.Location)) // before any slot
 	h.start()
 	id := h.deliver("newsletter.eml", false)
@@ -308,13 +342,52 @@ func TestPauseDefersToCatchUpDigest(t *testing.T) {
 }
 
 func TestBootstrapIsSilentAndSkipsLLM(t *testing.T) {
-	h := newHarness(t)
+	h := newHarness(t, func(c *config.Config) { c.IMAP.TriageSilent = false })
 	h.start()
 	id := h.deliver("gmail_reply.eml", true)
 	time.Sleep(50 * time.Millisecond)
 	m, _ := h.st.GetMessage(h.ctx, id)
 	if m.Delivery != store.DeliverySilent || m.State != store.StateSkipped || h.prov.count() != 0 || len(h.tg.Texts()) != 0 {
 		t.Fatalf("bootstrap message %+v, llm calls %d", m, h.prov.count())
+	}
+}
+
+func TestSilentImportIsSummarizedWithoutNotification(t *testing.T) {
+	h := newHarness(t)
+	h.start()
+	id := h.deliver("gmail_reply.eml", true)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		m, _ := h.st.GetMessage(h.ctx, id)
+		if m.State == store.StateAnalyzed {
+			if m.Delivery != store.DeliverySilent || len(h.tg.Texts()) != 0 {
+				t.Fatalf("silent import must not notify: %+v, texts %v", m, h.tg.Texts())
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("silent import not summarized: state %q", m.State)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestSilentImportsFromBeforeAreRequeued(t *testing.T) {
+	h := newHarness(t)
+	// Imported by an older version: skipped without analysis.
+	id := h.deliver("gmail_reply.eml", true)
+	_ = h.st.SetState(h.ctx, id, store.StateSkipped, "")
+	h.start()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		m, _ := h.st.GetMessage(h.ctx, id)
+		if m.State == store.StateAnalyzed {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("old silent import not requeued: state %q", m.State)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -346,7 +419,7 @@ func TestStatusAndHealthAlerts(t *testing.T) {
 	h.start()
 	h.command("/status")
 	txt := h.lastText()
-	for _, want := range []string{"mailpilot test", "IMAP : connecté (IDLE)", "Envoi SMTP : désactivé", "Prochain digest : 18:00"} {
+	for _, want := range []string{"mailpilot test", "IMAP : connecté (IDLE)", "Envoi SMTP : désactivé", "Prochain digest : 23:59"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("status lacks %q:\n%s", want, txt)
 		}

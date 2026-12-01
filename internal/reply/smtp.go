@@ -1,6 +1,7 @@
 // Package reply owns everything that can lead to an outgoing email. It is the
 // only package allowed to import the SMTP client (enforced by
-// internal/archtest). In phase 0 it only knows how to verify credentials.
+// internal/archtest). It computes reply recipients from headers, builds the
+// message and submits it, only after the caller's double confirmation.
 package reply
 
 import (
@@ -43,16 +44,33 @@ func ProbeSMTP(ctx context.Context, cfg config.SMTPConfig) (*SMTPProbeResult, er
 		return nil, errors.New("connection is not encrypted, refusing to authenticate")
 	}
 	_, res.AuthMechanisms = c.Extension("AUTH")
-	if !c.SupportsAuth(sasl.Plain) {
-		return res, fmt.Errorf("server does not offer AUTH PLAIN (offers %q)", res.AuthMechanisms)
-	}
-	if err := c.Auth(sasl.NewPlainClient("", cfg.Username, cfg.Password.Reveal())); err != nil {
-		return res, fmt.Errorf("auth: %w", err)
+	if err := authSMTP(c, cfg); err != nil {
+		return res, err
 	}
 	if err := c.Quit(); err != nil {
 		return res, fmt.Errorf("quit: %w", err)
 	}
 	return res, nil
+}
+
+// authSMTP authenticates with AUTH PLAIN, or AUTH LOGIN when the server only
+// offers that (OVH Email Pro does). Both send the password in clear over the
+// already encrypted connection.
+func authSMTP(c *smtp.Client, cfg config.SMTPConfig) error {
+	var client sasl.Client
+	switch {
+	case c.SupportsAuth(sasl.Plain):
+		client = sasl.NewPlainClient("", cfg.Username, cfg.Password.Reveal())
+	case c.SupportsAuth(sasl.Login):
+		client = sasl.NewLoginClient(cfg.Username, cfg.Password.Reveal()) //nolint:staticcheck // OVH offers no PLAIN
+	default:
+		_, offered := c.Extension("AUTH")
+		return fmt.Errorf("server offers neither AUTH PLAIN nor AUTH LOGIN (offers %q)", offered)
+	}
+	if err := c.Auth(client); err != nil {
+		return fmt.Errorf("auth: %w", err)
+	}
+	return nil
 }
 
 func dialSMTP(ctx context.Context, cfg config.SMTPConfig) (*smtp.Client, error) {
