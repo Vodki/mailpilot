@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/emersion/go-sasl"
-
 	"github.com/Vodki/mailpilot/internal/config"
 )
 
@@ -39,8 +37,8 @@ func Send(ctx context.Context, cfg config.SMTPConfig, envelopeFrom string, rcpts
 	if _, ok := c.TLSConnectionState(); !ok {
 		return errors.New("connection is not encrypted, refusing to send")
 	}
-	if err := c.Auth(sasl.NewPlainClient("", cfg.Username, cfg.Password.Reveal())); err != nil {
-		return fmt.Errorf("auth: %w", err)
+	if err := authSMTP(c, cfg); err != nil {
+		return err
 	}
 	if err := c.SendMail(envelopeFrom, rcpts, bytes.NewReader(raw)); err != nil {
 		return fmt.Errorf("send: %w", err)
