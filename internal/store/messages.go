@@ -144,7 +144,7 @@ func (s *Store) InsertMessage(ctx context.Context, m *Message, threadKeys []stri
 	err = tx.QueryRowContext(ctx, "SELECT id FROM messages WHERE message_id = ?", m.MessageID).Scan(&existing)
 	if err == nil {
 		_, err = tx.ExecContext(ctx,
-			"UPDATE OR IGNORE messages SET mailbox = ?, uidvalidity = ?, uid = ?, updated_at = ? WHERE id = ?",
+			"UPDATE OR IGNORE messages SET mailbox = ?, uidvalidity = ?, uid = ?, absent = 0, updated_at = ? WHERE id = ?",
 			m.Mailbox, m.UIDValidity, m.UID, ts(time.Now()), existing)
 		if err != nil {
 			return 0, false, err
@@ -345,6 +345,19 @@ func (s *Store) SetState(ctx context.Context, id int64, state, lastErr string) e
 	_, err := s.db.ExecContext(ctx, "UPDATE messages SET state = ?, last_error = ?, updated_at = ? WHERE id = ?",
 		state, lastErr, ts(time.Now()), id)
 	return err
+}
+
+// RequeueSilentSkipped puts back in the "new" state the messages imported
+// silently without analysis (state skipped, delivery silent, no analysis),
+// so they get summarized. Their delivery stays silent: no notification.
+func (s *Store) RequeueSilentSkipped(ctx context.Context) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE messages SET state = 'new', updated_at = ?
+		WHERE state = 'skipped' AND delivery = 'silent'
+		AND NOT EXISTS (SELECT 1 FROM analyses a WHERE a.message_pk = messages.id)`, ts(time.Now()))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // SetDelivery updates how the message reaches the user.
