@@ -11,11 +11,15 @@
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/app.js" defer></script>
 </head>
-<body class="{{if .Pane}}has-pane{{end}}" data-view="{{.View}}">
+<body class="{{if or .Pane .Composer .Answer .Today}}has-pane{{end}}{{if .Today}} wide{{end}}" data-view="{{.View}}" data-csrf="{{.CSRF}}">
 <header class="top">
   <a class="brand" href="/v/inbox" aria-label="mailpilot, boîte de réception">
     <svg class="logo" aria-hidden="true"><use href="/static/icons.svg#logo"></use></svg><span>mail<b>pilot</b></span>
   </a>
+  <form class="search" method="get" action="/recherche" role="search">
+    <svg aria-hidden="true"><use href="/static/icons.svg#search"></use></svg>
+    <input type="search" name="q" value="{{.Query}}" placeholder="Rechercher, ou demander à ta boîte…" aria-label="Rechercher dans tes mails" maxlength="500" autocomplete="off">
+  </form>
   <div class="account" title="Compte surveillé">{{.Account}}</div>
   <div class="live" id="live" title="Mise à jour en direct"><i></i><span>En direct</span></div>
   <form method="post" action="/logout" class="logout">
@@ -26,13 +30,17 @@
 <div class="shell">
   <nav class="side" id="nav">{{template "nav" .}}</nav>
   <section class="list" id="list" aria-label="{{.ViewTitle}}">{{template "listcol" .}}</section>
-  <main class="pane" id="pane">{{template "pane" .}}</main>
+  <main class="pane" id="pane">{{if .Composer}}{{template "composer" .Composer}}{{else if .Answer}}{{template "answer" .Answer}}{{else if .Today}}{{template "today" .Today}}{{else}}{{template "pane" .}}{{end}}</main>
 </div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<dialog id="confirm" class="confirm-dialog" aria-label="Confirmer l'envoi"></dialog>
 </body>
 </html>{{end}}
 
 {{define "nav"}}
+  {{if .CanCompose}}<a class="new-mail" href="/ecrire"><svg aria-hidden="true"><use href="/static/icons.svg#draft"></use></svg><span>Nouveau message</span></a>{{end}}
   <div class="nav-group">
+    <a class="nav-item{{if .Today}} active{{end}} v-today" href="/aujourdhui"><svg aria-hidden="true"><use href="/static/icons.svg#sun"></use></svg><span>Aujourd'hui</span></a>
   {{range .Views}}{{if not .AI}}
     <a class="nav-item{{if .Active}} active{{end}}" href="/v/{{.Name}}"><svg aria-hidden="true"><use href="/static/icons.svg#{{.Icon}}"></use></svg><span>{{.Title}}</span><em>{{.Count}}</em></a>
   {{end}}{{end}}
@@ -43,6 +51,14 @@
     <a class="nav-item{{if .Active}} active{{end}} v-{{.Name}}" href="/v/{{.Name}}"><svg aria-hidden="true"><use href="/static/icons.svg#{{.Icon}}"></use></svg><span>{{.Title}}</span>{{if .Count}}<em>{{.Count}}</em>{{end}}</a>
   {{end}}{{end}}
   </div>
+  {{if .Folders}}
+  <div class="nav-label plain"><svg aria-hidden="true"><use href="/static/icons.svg#folder"></use></svg>Dossiers</div>
+  <div class="nav-group">
+  {{range .Folders}}
+    <a class="nav-item{{if .Active}} active{{end}}" href="{{.Href}}"><svg aria-hidden="true"><use href="/static/icons.svg#{{.Icon}}"></use></svg><span>{{.Title}}</span></a>
+  {{end}}
+  </div>
+  {{end}}
   <div class="nav-foot">
     <div>Envoi : {{if .SendEnabled}}<b class="on">activé</b> (double confirmation){{else}}<b>coupé</b>{{end}}</div>
     <div>mailpilot {{.Version}}</div>
@@ -50,9 +66,31 @@
 {{end}}
 
 {{define "listcol"}}
+  {{with .Search}}
+  <div class="list-head search-head">
+    <h1>{{if .Q}}Recherche{{else}}Rechercher{{end}}</h1>
+    {{if .Q}}<p class="muted small">{{if .Empty}}Rien à chercher dans « {{.Q}} » : essaie d'autres mots.{{else}}{{.Count}}{{if ge .Count 100}}+{{end}} mail{{if gt .Count 1}}s{{end}} pour « {{.Q}} »{{range .Filters}} · {{.}}{{end}}{{end}}</p>
+    {{else}}<p class="muted small">Des mots, <code>de:pierre</code>, <code>avant:15/11</code>, <code>après:01/11/2026</code>.</p>{{end}}
+    {{if .CanAsk}}
+    <form method="post" action="/demander" class="ask" data-ask>
+      <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="q" value="{{.Q}}">
+      <button type="submit"><svg aria-hidden="true"><use href="/static/icons.svg#spark"></use></svg><span>Demander à ta boîte</span></button>
+      <span class="muted small">L'IA répond à « {{.Q}} » à partir de tes mails, avec ses sources.</span>
+    </form>
+    {{end}}
+  </div>
+  {{else}}
   <div class="list-head"><h1>{{.ViewTitle}}</h1></div>
+  {{end}}
   <ul class="items">
-  {{range .Items}}
+  {{range .Items}}{{template "item" .}}{{else}}
+    <li class="empty">{{if $.Search}}{{if and $.Search.Q (not $.Search.Empty)}}Aucun mail ne contient tous ces mots.{{if $.Search.CanAsk}} Pour une question, demande plutôt à ta boîte : l'IA cherche plus largement.{{end}}{{end}}{{else}}Aucun mail ici.{{end}}</li>
+  {{end}}
+  </ul>
+  {{if .MoreHref}}<a class="more" href="{{.MoreHref}}">Plus anciens</a>{{end}}
+{{end}}
+
+{{define "item"}}
     <li class="item{{if .Unread}} unread{{end}}{{if .Selected}} selected{{end}}{{if .Suspect}} suspect{{end}}" data-id="{{.ID}}">
       <a href="{{.Href}}" data-pane>
         <span class="prio p-{{if .Suspect}}suspect{{else}}{{.Prio}}{{end}}" title="{{if .Suspect}}Suspect{{else}}{{.PrioLabel}}{{end}}"></span>
@@ -61,6 +99,7 @@
         {{if .Summary}}<span class="summary"><svg aria-hidden="true"><use href="/static/icons.svg#spark"></use></svg>{{.Summary}}</span>
         {{else if .Pending}}<span class="summary muted">Analyse en cours…</span>{{end}}
         <span class="chips">
+          {{if .Where}}<span class="chip where"><svg aria-hidden="true"><use href="/static/icons.svg#folder"></use></svg>{{.Where}}</span>{{end}}
           {{if .Suspect}}<span class="chip bad">Instructions IA ignorées</span>
           {{else if .PrioLabel}}{{if or (eq .Prio "urgent") (eq .Prio "haute")}}<span class="chip p-{{.Prio}}">{{.PrioLabel}}</span>{{end}}{{end}}
           {{if and .CatLabel (not .Suspect)}}<span class="chip">{{.CatLabel}}</span>{{end}}
@@ -71,16 +110,12 @@
         </span>
       </a>
     </li>
-  {{else}}
-    <li class="empty">Aucun mail ici.</li>
-  {{end}}
-  </ul>
-  {{if .MoreHref}}<a class="more" href="{{.MoreHref}}">Plus anciens</a>{{end}}
 {{end}}
 
 {{define "pane"}}{{with .Pane}}
-  <article class="mail" data-id="{{.ID}}">
+  <article class="mail" data-id="{{if .ByLoc}}{{.Loc.UID}}{{else}}{{.ID}}{{end}}"{{if .ByLoc}} data-byloc{{end}}>
     <a class="back" href="{{.BackHref}}" data-back>← Retour</a>
+    {{if .ActionsOn}}{{template "toolbar" .}}{{end}}
     <h2 class="mail-subject">{{.Subject}}</h2>
     {{if .Suspect}}<div class="alert"><svg aria-hidden="true"><use href="/static/icons.svg#shield"></use></svg><div><b>Mail suspect.</b> Il contient des instructions adressées à une IA : elles ont été ignorées. Aucune réponse ne sera rédigée automatiquement.</div></div>{{end}}
     <section class="ai{{if .Suspect}} ai-suspect{{end}}" aria-label="Analyse IA">
@@ -92,12 +127,14 @@
         {{if .Actions}}
         <h3>À faire</h3>
         <ul class="actions">
-          {{range .Actions}}<li><span class="dot {{.StatusClass}}"></span><span class="a-text">{{.Text}}{{if .Due}} <span class="due">pour le {{.Due}}</span>{{end}}{{if .Unverified}} <span class="warn" title="La citation donnée par l'IA n'a pas été retrouvée dans le mail">citation non vérifiée</span>{{end}}</span><span class="a-status {{.StatusClass}}">{{.Status}}</span></li>{{end}}
+          {{range .Actions}}<li><span class="dot {{.StatusClass}}"></span><span class="a-text">{{.Text}}{{if .Due}} <span class="due">pour le {{.Due}}</span>{{end}}{{if .Unverified}} <span class="warn" title="La citation donnée par l'IA n'a pas été retrouvée dans le mail">citation non vérifiée</span>{{end}}</span><span class="a-status {{.StatusClass}}">{{.Status}}</span>{{if .Decide}}<span class="a-decide"><form method="post" action="/rappel" data-ajax><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="{{.ID}}"><input type="hidden" name="op" value="ajouter"><button type="submit" class="tool small-btn">Ajouter à Todoist</button></form><form method="post" action="/rappel" data-ajax><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="{{.ID}}"><input type="hidden" name="op" value="ignorer"><button type="submit" class="ghost small-btn">Ignorer</button></form></span>{{end}}</li>{{end}}
         </ul>
         {{end}}
         {{if .Reason}}<p class="ai-reason">Pourquoi : {{.Reason}}</p>{{end}}
       {{else if .Failed}}
         <p class="ai-summary muted">L'analyse automatique a échoué pour ce mail.</p>
+      {{else if and .ByLoc (not .ID)}}
+        <p class="ai-summary muted">Ce mail n'est pas passé par mailpilot : seuls les mails arrivés dans la boîte de réception surveillée sont analysés.</p>
       {{else}}
         <p class="ai-summary muted">Pas encore analysé, ou trié par une règle sans passer par l'IA.</p>
       {{end}}
@@ -111,8 +148,10 @@
       <div class="muted small date">{{.Date}}</div>
     </div>
     {{if .Attachments}}<div class="atts">{{range .Attachments}}<span class="att"><svg aria-hidden="true"><use href="/static/icons.svg#clip"></use></svg>{{.}}</span>{{end}}</div>{{end}}
-    {{if .BodyPurged}}<p class="body muted">Le texte de ce mail a été effacé de mailpilot après la durée de conservation. Le résumé reste disponible ci-dessus.</p>
-    {{else}}<div class="body">{{.Body}}</div>{{if .HTMLOnly}}<p class="muted small">Ce mail n'existe qu'en HTML : la version texte ci-dessus en est extraite.</p>{{end}}{{end}}
+    {{if .Missing}}<p class="body muted">Ce mail n'est plus dans ce dossier : il a été déplacé ou supprimé depuis un autre logiciel.</p>
+    {{else if .BodyPurged}}<p class="body muted">Le texte de ce mail a été effacé de mailpilot après la durée de conservation. Le résumé reste disponible ci-dessus.</p>
+    {{else}}<div class="body">{{.Body}}</div>{{if .HTMLOnly}}<p class="muted small">Ce mail n'existe qu'en HTML : la version texte ci-dessus en est extraite.</p>{{end}}{{if and .FromServer .ID (not .ByLoc)}}<p class="muted small">Texte relu sur le serveur : mailpilot l'avait effacé après la durée de conservation.</p>{{end}}{{end}}
+    {{if or .Draft .CanReply}}{{template "compose" .}}{{end}}
     {{if .Thread}}
     <section class="thread"><h3>Dans ce fil</h3>
       <ul>{{range .Thread}}<li{{if .Current}} class="current"{{end}}><a href="{{.Href}}" data-pane><span class="from">{{.FromName}}</span><span class="time">{{.Time}}</span>{{if .Summary}}<span class="summary">{{.Summary}}</span>{{end}}</a></li>{{end}}</ul>
@@ -124,3 +163,161 @@
 {{end}}{{end}}
 
 {{define "list"}}<nav id="nav">{{template "nav" .}}</nav><section id="list">{{template "listcol" .}}</section>{{end}}
+
+
+{{define "actfields"}}<input type="hidden" name="csrf" value="{{.CSRF}}">{{if .ByLoc}}<input type="hidden" name="f" value="{{.Loc.Folder}}"><input type="hidden" name="v" value="{{.Loc.UIDValidity}}"><input type="hidden" name="u" value="{{.Loc.UID}}">{{else}}<input type="hidden" name="id" value="{{.ID}}">{{end}}<input type="hidden" name="back" value="{{.ListHref}}">{{end}}
+
+{{define "toolbar"}}
+    <div class="toolbar" role="toolbar" aria-label="Actions"{{if .MarkOnOpen}} data-mark-on-open{{end}}>
+      {{if not .InArchive}}<form method="post" action="/action">{{template "actfields" .}}<input type="hidden" name="op" value="archiver"><button type="submit" class="tool" data-key="e" title="Archiver (e)" aria-label="Archiver"><svg aria-hidden="true"><use href="/static/icons.svg#archive"></use></svg><span>Archiver</span></button></form>{{end}}
+      {{if not .InTrash}}<form method="post" action="/action">{{template "actfields" .}}<input type="hidden" name="op" value="corbeille"><button type="submit" class="tool" data-key="#" title="Mettre à la corbeille (#)" aria-label="Mettre à la corbeille"><svg aria-hidden="true"><use href="/static/icons.svg#trash"></use></svg><span>Supprimer</span></button></form>{{end}}
+      {{if and .CanReply .ID}}<a class="tool" href="/ecrire?transferer={{.ID}}" title="Transférer" aria-label="Transférer"><svg aria-hidden="true"><use href="/static/icons.svg#send"></use></svg><span>Transférer</span></a>{{end}}
+      <form method="post" action="/action">{{template "actfields" .}}<input type="hidden" name="op" value="{{if .Unread}}lu{{else}}nonlu{{end}}"><button type="submit" class="tool" data-key="u" data-seen-toggle title="{{if .Unread}}Marquer comme lu{{else}}Marquer comme non lu{{end}} (u)" aria-label="{{if .Unread}}Marquer comme lu{{else}}Marquer comme non lu{{end}}"><svg aria-hidden="true"><use href="/static/icons.svg#{{if .Unread}}mailopen{{else}}mail{{end}}"></use></svg><span>{{if .Unread}}Marquer lu{{else}}Non lu{{end}}</span></button></form>
+      {{if .Moves}}<form method="post" action="/action" class="move">{{template "actfields" .}}<input type="hidden" name="op" value="deplacer"><svg aria-hidden="true"><use href="/static/icons.svg#move"></use></svg><select name="dest" aria-label="Déplacer vers" data-key="v">{{range .Moves}}<option value="{{.Name}}">{{.Title}}</option>{{end}}</select><button type="submit" class="tool">Déplacer</button></form>{{end}}
+    </div>
+{{end}}
+
+{{define "idfields"}}<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" value="{{.SelfHref}}">{{end}}
+
+{{define "compose"}}
+    <section class="compose" id="compose" aria-label="Répondre">
+    {{with .Draft}}
+      <div class="compose-head"><h3>Ta réponse</h3><span class="chip draft">Brouillon v{{.Version}}</span>{{if .InDrafts}}<span class="muted small">enregistré dans Brouillons</span>{{end}}</div>
+      <div class="rcpt small"><div><span class="muted">À :</span> {{.To}}</div>{{if .Cc}}<div><span class="muted">Cc :</span> {{.Cc}}</div>{{end}}<div><span class="muted">Objet :</span> {{.Subject}}</div></div>
+      <form method="post" action="/brouillon" class="editor" data-ajax>{{template "idfields" $}}<input type="hidden" name="op" value="enregistrer">
+        <textarea name="body" rows="12" aria-label="Texte de la réponse" maxlength="100000" required>{{.Body}}</textarea>
+        <div class="compose-row"><button type="submit" class="tool">Enregistrer mes modifications</button>
+          <label class="small muted"><input type="checkbox" name="all" value="1"{{if .ReplyAll}} checked{{end}}> Répondre à tous</label></div>
+      </form>
+      {{if not $.Suspect}}<form method="post" action="/brouillon" class="regen" data-ajax data-busy="L'IA réécrit ta réponse…">{{template "idfields" $}}<input type="hidden" name="op" value="regenerer">{{if .ReplyAll}}<input type="hidden" name="all" value="1">{{end}}
+        <input type="text" name="instructions" maxlength="2000" placeholder="Consigne pour l'IA : plus court, propose mardi 10 h…" aria-label="Consigne pour l'IA">
+        <button type="submit" class="tool"><svg aria-hidden="true"><use href="/static/icons.svg#spark"></use></svg><span>Régénérer</span></button>
+      </form>{{end}}
+      <div class="compose-row send-row">
+        <form method="post" action="/envoi/preparer" class="send-form"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="draft" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
+          <button type="submit"{{if .SendBlocked}} disabled{{end}}><svg aria-hidden="true"><use href="/static/icons.svg#send"></use></svg> Envoyer…</button></form>
+        <form method="post" action="/brouillon" data-ajax>{{template "idfields" $}}<input type="hidden" name="op" value="abandonner"><input type="hidden" name="draft" value="{{.ID}}"><button type="submit" class="ghost">Supprimer le brouillon</button></form>
+      </div>
+      {{if .SendBlocked}}<p class="muted small send-blocked">{{.SendBlocked}}</p>{{end}}
+    {{else}}
+      <div class="compose-row">
+      {{if .Suspect}}<p class="muted small">Mail suspect : l'IA ne rédige pas de réponse. Tu peux l'écrire toi-même.</p>
+      {{else}}
+        <form method="post" action="/brouillon" data-ajax data-busy="L'IA rédige ta réponse…">{{template "idfields" .}}<input type="hidden" name="op" value="nouveau"><button type="submit"><svg aria-hidden="true"><use href="/static/icons.svg#spark"></use></svg> Répondre avec l'IA</button></form>
+        <form method="post" action="/brouillon" data-ajax data-busy="L'IA rédige ta réponse…">{{template "idfields" .}}<input type="hidden" name="op" value="nouveau"><input type="hidden" name="all" value="1"><button type="submit" class="tool">Répondre à tous</button></form>
+      {{end}}
+      </div>
+      <details class="write"{{if .Suspect}} open{{end}}><summary>Écrire moi-même</summary>
+        <form method="post" action="/brouillon" class="editor" data-ajax>{{template "idfields" .}}<input type="hidden" name="op" value="enregistrer">
+          <textarea name="body" rows="8" maxlength="100000" required aria-label="Texte de la réponse"></textarea>
+          <div class="compose-row"><button type="submit" class="tool">Enregistrer le brouillon</button><label class="small muted"><input type="checkbox" name="all" value="1"> Répondre à tous</label></div>
+        </form>
+      </details>
+    {{end}}
+    </section>
+{{end}}
+
+{{define "confirm"}}
+  <form method="dialog" class="confirm-close"><button class="ghost" aria-label="Fermer">✕</button></form>
+  <h2>{{.C.Title}}</h2>
+  <dl class="confirm-meta"><dt>À</dt><dd>{{.C.To}}</dd>{{if .C.Cc}}<dt>Cc</dt><dd>{{.C.Cc}}</dd>{{end}}<dt>Objet</dt><dd>{{.C.Subject}}</dd></dl>
+  {{if .C.ReplyToElsewhere}}<p class="alert small">{{.C.ReplyToElsewhere}}</p>{{end}}
+  <div class="confirm-body">{{.C.Body}}</div>
+  <p class="muted small">Version {{.C.Version}}, exactement telle qu'affichée{{if .C.Quoted}}, suivie du message cité{{end}}{{if .C.Forward}}, suivie du mail transféré (sans ses pièces jointes){{end}}. Cette confirmation ne sert qu'une fois et expire dans 10 minutes.</p>
+  <div class="compose-row">
+    <form method="post" action="/envoi/confirmer" data-ajax data-busy="Envoi…"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="token" value="{{.C.Token}}"><button type="submit">Oui, envoyer</button></form>
+    <form method="dialog"><button class="ghost">Annuler</button></form>
+  </div>
+{{end}}
+
+{{define "composer"}}
+  <article class="mail composer-page">
+    <a class="back" href="/v/inbox" data-back>← Retour</a>
+    <h2 class="mail-subject">{{if .Sent}}Message envoyé{{else if .Forward}}Transférer{{else}}Nouveau message{{end}}</h2>
+    {{if .Error}}<p class="alert small">{{.Error}}</p>{{end}}
+    {{if .Sent}}<p class="muted">Ce message a été envoyé à {{.To}}.</p>{{else}}
+    <section class="compose composer" aria-label="Écrire">
+      <div class="compose-head">{{if .ID}}<span class="chip draft">Brouillon v{{.Version}}</span>{{if .InDrafts}}<span class="muted small">enregistré dans Brouillons</span>{{end}}{{else}}<span class="muted small">Pas encore enregistré</span>{{end}}</div>
+      <form method="post" action="/ecrire" class="editor" data-compose>
+        <input type="hidden" name="csrf" value="{{.CSRF}}">{{if .ID}}<input type="hidden" name="c" value="{{.ID}}">{{else if .Forward}}<input type="hidden" name="transferer" value="{{.Forward}}">{{end}}
+        <label class="field"><span>À</span><input type="text" name="to" value="{{.To}}" required autocomplete="email" placeholder="Pierre Lambert &lt;pierre@exemple.fr&gt;, marie@exemple.fr" maxlength="2000"></label>
+        <label class="field"><span>Cc</span><input type="text" name="cc" value="{{.Cc}}" autocomplete="email" maxlength="2000"></label>
+        <label class="field"><span>Objet</span><input type="text" name="subject" value="{{.Subject}}" maxlength="500"></label>
+        <textarea name="body" rows="12" aria-label="Texte du message" maxlength="100000">{{.Body}}</textarea>
+        <div class="ai-compose">
+          <label class="field"><span><svg aria-hidden="true"><use href="/static/icons.svg#spark"></use></svg> IA</span><input type="text" name="instructions" value="{{.Instructions}}" maxlength="2000" placeholder="{{if .Forward}}Ex. : transfère à Marie en lui demandant de s'en occuper avant vendredi{{else}}Ex. : demande à Pierre le devis pour vendredi, ton cordial{{end}}"></label>
+          <button type="submit" name="op" value="ia" class="tool" formnovalidate>{{if .Body}}Réécrire avec l'IA{{else}}Rédiger avec l'IA{{end}}</button>
+        </div>
+        {{if .Unsaved}}<p class="muted small">Texte proposé par l'IA, pas encore enregistré : relis-le, modifie-le, puis enregistre.</p>{{end}}
+        <div class="compose-row"><button type="submit" class="tool">Enregistrer le brouillon</button>
+          <span class="muted small">Sépare les adresses par des virgules. Elles sont vérifiées à l'enregistrement.</span></div>
+      </form>
+      {{if and .ID (not .Unsaved)}}
+      <div class="compose-row send-row">
+        <form method="post" action="/envoi/preparer" class="send-form"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="kind" value="c"><input type="hidden" name="draft" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
+          <button type="submit"{{if .SendBlocked}} disabled{{end}}><svg aria-hidden="true"><use href="/static/icons.svg#send"></use></svg> Envoyer…</button></form>
+        <form method="post" action="/ecrire" data-compose><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="c" value="{{.ID}}"><input type="hidden" name="op" value="abandonner"><button type="submit" class="ghost">Supprimer le brouillon</button></form>
+      </div>
+      {{if .SendBlocked}}<p class="muted small send-blocked">{{.SendBlocked}}</p>{{end}}
+      {{else}}<p class="muted small">Enregistre le brouillon pour pouvoir l'envoyer.</p>{{end}}
+    </section>
+    {{end}}
+    {{with .Source}}
+    <section class="forwarded" aria-label="Mail transféré">
+      <h3>Mail transféré{{if .Attachments}} <span class="muted small">(sans ses pièces jointes)</span>{{end}}</h3>
+      <div class="small"><b>{{if .From.Name}}{{.From.Name}}{{else}}{{.From.Email}}{{end}}</b> <span class="muted">· {{.Date}}</span></div>
+      <div class="small">{{.Subject}}</div>
+      <div class="body">{{.Body}}</div>
+    </section>
+    {{end}}
+    {{if .Drafts}}
+    <section class="thread"><h3>Brouillons en cours</h3>
+      <ul>{{range .Drafts}}<li{{if .Current}} class="current"{{end}}><a href="{{.Href}}"><span class="from">{{.Title}}</span><span class="time">{{.When}}</span><span class="summary">À : {{.To}}</span></a></li>{{end}}</ul>
+    </section>
+    {{end}}
+  </article>
+{{end}}
+
+{{define "answer"}}
+  <article class="mail answer" aria-label="Réponse de ta boîte">
+    <a class="back" href="{{.BackHref}}" data-back>← Retour</a>
+    <p class="muted small ask-label">Ta question</p>
+    <h2 class="mail-subject">« {{.Q}} »</h2>
+    {{if .Error}}<p class="alert small">{{.Error}}</p>
+    {{else if not .Found}}
+      <section class="ai"><div class="ai-head"><svg aria-hidden="true"><use href="/static/icons.svg#spark"></use></svg><span>Demander à ta boîte</span></div>
+      <p class="ai-summary muted">Aucun mail ne correspond à ces mots : l'IA n'a pas été interrogée. Essaie avec un expéditeur, un objet ou un mot du mail.</p></section>
+    {{else}}
+      <section class="ai"><div class="ai-head"><svg aria-hidden="true"><use href="/static/icons.svg#spark"></use></svg><span>Réponse de l'IA</span></div>
+        <p class="ai-summary answer-text">{{.Text}}</p>
+        {{if .Sources}}
+        <h3>Sources</h3>
+        <ul class="sources">{{range .Sources}}<li><a href="{{.Href}}" data-pane><span class="ref">{{.N}}</span><span class="src"><span class="row1"><span class="from">{{.From}}</span><span class="time">{{.Date}}</span></span><span class="subject">{{.Subject}}</span>{{if .Summary}}<span class="summary">{{.Summary}}</span>{{end}}</span></a></li>{{end}}</ul>
+        {{end}}
+        <p class="ai-reason">L'IA n'a lu que {{.Found}} mail{{if gt .Found 1}}s{{end}} trouvé{{if gt .Found 1}}s{{end}} par la recherche{{if .Sources}}, et chaque source citée a été vérifiée parmi eux{{else}} et n'en cite aucun{{end}}. Vérifie dans le mail avant d'agir.</p>
+      </section>
+    {{end}}
+  </article>
+{{end}}
+
+{{define "today"}}
+  <article class="mail today" aria-label="Aujourd'hui">
+    <h2 class="mail-subject">Aujourd'hui<span class="muted">, {{.Date}}</span></h2>
+    <div class="tiles">{{range .Tiles}}<a class="tile {{.Class}}" href="{{.Href}}"><b>{{.Count}}</b><span>{{.Label}}</span></a>{{end}}</div>
+    <section class="day-sec"><h3><svg aria-hidden="true"><use href="/static/icons.svg#flame"></use></svg>Ce qui compte</h3>
+      {{if .Important}}<ul class="items">{{range .Important}}{{template "item" .}}{{end}}</ul>{{else}}<p class="muted">Rien d'urgent dans ta boîte de réception.</p>{{end}}
+    </section>
+    {{if .Waiting}}<section class="day-sec"><h3><svg aria-hidden="true"><use href="/static/icons.svg#reply"></use></svg>Attend ta réponse</h3>
+      <ul class="items">{{range .Waiting}}{{template "item" .}}{{end}}</ul>
+    </section>{{end}}
+    {{if .Reminders}}<section class="day-sec"><h3><svg aria-hidden="true"><use href="/static/icons.svg#check"></use></svg>Rappels</h3>
+      <ul class="actions">{{range .Reminders}}<li><span class="dot {{if .Decide}}wait{{else}}ok{{end}}"></span><span class="a-text">{{.Text}}{{if .Due}} <span class="due{{if not (or .Late .Today)}} later{{end}}">{{.Due}}</span>{{end}}<br><a class="muted small" href="{{.Href}}">{{.From}} · {{.Subj}}</a></span>
+        {{if .Decide}}<span class="a-decide"><form method="post" action="/rappel" data-ajax><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="{{.ID}}"><input type="hidden" name="op" value="ajouter"><button type="submit" class="tool small-btn">Ajouter à Todoist</button></form><form method="post" action="/rappel" data-ajax><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="{{.ID}}"><input type="hidden" name="op" value="ignorer"><button type="submit" class="ghost small-btn">Ignorer</button></form></span>
+        {{else}}<span class="a-status ok">{{.Status}}</span>{{end}}</li>{{end}}</ul>
+    </section>{{end}}
+    <section class="day-sec"><h3><svg aria-hidden="true"><use href="/static/icons.svg#inbox"></use></svg>Arrivés aujourd'hui</h3>
+      {{if .Arrived}}<ul class="items">{{range .Arrived}}{{template "item" .}}{{end}}</ul>{{else}}<p class="muted">Rien d'autre depuis minuit.</p>{{end}}
+    </section>
+    {{if .NextDigest}}<p class="muted small">Prochain résumé sur Telegram : {{.NextDigest}}.</p>{{end}}
+  </article>
+{{end}}

@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["subject", "body"],
+  "properties": {
+    "subject": { "type": "string", "maxLength": 200 },
+    "body": { "type": "string", "minLength": 1, "maxLength": 6000 }
+  }
+}

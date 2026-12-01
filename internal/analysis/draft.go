@@ -36,6 +36,10 @@ type Drafter struct {
 	validator *Validator
 	schema    json.RawMessage
 	loc       *time.Location
+
+	composeSystem    string
+	composeValidator *Validator
+	composeSchema    json.RawMessage
 }
 
 // NewDrafter builds a drafter.
@@ -48,7 +52,13 @@ func NewDrafter(p llm.Provider, prompts Prompts, loc *time.Location) (*Drafter, 
 	if loc == nil {
 		loc = time.UTC
 	}
-	return &Drafter{provider: p, system: prompts.DraftSystem, validator: v, schema: schema, loc: loc}, nil
+	cschema := MustSchema("compose_schema.json")
+	cv, err := NewValidator("compose", cschema)
+	if err != nil {
+		return nil, err
+	}
+	return &Drafter{provider: p, system: prompts.DraftSystem, validator: v, schema: schema, loc: loc,
+		composeSystem: prompts.ComposeSystem, composeValidator: cv, composeSchema: cschema}, nil
 }
 
 // DraftPrompt builds the user message.

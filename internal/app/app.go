@@ -147,6 +147,15 @@ func (a *App) Start(ctx context.Context) error {
 	if err := a.startExtensions(ctx); err != nil {
 		return err
 	}
+	if a.cfg.IMAP.TriageSilent {
+		n, err := a.st.RequeueSilentSkipped(ctx)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			a.log.Info("summarizing silently imported messages", "messages", n)
+		}
+	}
 	a.goRun(func() { a.worker(ctx) })
 	a.goRun(func() { a.scheduler(ctx) })
 	// Resume unfinished work from before a restart.
