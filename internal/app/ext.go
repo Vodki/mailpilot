@@ -25,6 +25,7 @@ func (a *App) afterInsert(context.Context, int64, *store.Message) {}
 // afterAnalysis runs before delivery.
 func (a *App) afterAnalysis(ctx context.Context, m *store.Message, t *analysis.Triage, eff effects) {
 	a.handleActions(ctx, m, t, eff)
+	a.maybeAutoDraft(ctx, m, t, eff)
 }
 
 // notifyLines adds feature lines to an immediate notification.
@@ -35,6 +36,7 @@ func (a *App) notifyLines(ctx context.Context, m *store.Message) []string {
 // messageKeyboard returns the inline buttons of a notification.
 func (a *App) messageKeyboard(ctx context.Context, m *store.Message, _ *analysis.Triage) *telegram.InlineMarkup {
 	var rows [][]telegram.Button
+	rows = append(rows, a.messageButtons(ctx, m)...)
 	rows = append(rows, a.actionButtons(ctx, m)...)
 	if len(rows) == 0 {
 		return nil
@@ -53,16 +55,20 @@ func (a *App) digestFooter(ctx context.Context) []string {
 // extCommands adds commands to the menu.
 func (a *App) extCommands() []telegram.BotCommand {
 	return []telegram.BotCommand{
+		{Command: "ask", Description: "Poser une question sur tes mails"},
 		{Command: "mute", Description: "Envoyer un expéditeur au digest seulement"},
 		{Command: "unmute", Description: "Annuler une sourdine"},
 		{Command: "rappels", Description: "Rappels Todoist à confirmer"},
 		{Command: "reload", Description: "Recharger règles, profil et prompts"},
+		{Command: "annuler", Description: "Abandonner la modification d'un brouillon"},
 	}
 }
 
 // extCommand handles feature commands; false if unknown.
 func (a *App) extCommand(ctx context.Context, name, args string, m *telegram.Message) bool {
 	switch name {
+	case "ask", "cherche":
+		a.cmdAsk(ctx, args)
 	case "mute":
 		a.cmdMute(ctx, args, m)
 	case "unmute":
@@ -71,6 +77,8 @@ func (a *App) extCommand(ctx context.Context, name, args string, m *telegram.Mes
 		a.cmdReminders(ctx)
 	case "reload":
 		a.ReloadAndReport(ctx)
+	case "annuler", "cancel":
+		a.cancelEdit(ctx)
 	default:
 		return false
 	}
@@ -91,16 +99,18 @@ func (a *App) extStatus(ctx context.Context) []string {
 		}
 	}
 	mutes, _ := a.st.Mutes(ctx, a.now())
+	indexed, _ := a.st.IndexedCount(ctx)
 	return []string{
+		"Recherche : " + itoa(int64(indexed)) + " mail" + plural(indexed) + " indexé" + plural(indexed),
 		"Règles : " + itoa(int64(n)) + " · profil " + a.profileState() + " · sourdines : " + itoa(int64(len(mutes))),
 		"Todoist : " + todo,
 	}
 }
 
 // extText handles free text; false if not consumed.
-func (a *App) extText(context.Context, *telegram.Message) bool { return false }
+func (a *App) extText(ctx context.Context, m *telegram.Message) bool { return a.draftText(ctx, m) }
 
 // extCallback handles a consumed callback token; false if unknown.
 func (a *App) extCallback(ctx context.Context, q *telegram.CallbackQuery, c *store.Callback) bool {
-	return a.todoCallback(ctx, q, c)
+	return a.todoCallback(ctx, q, c) || a.draftCallback(ctx, q, c)
 }
