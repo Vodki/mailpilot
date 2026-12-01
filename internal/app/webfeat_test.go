@@ -146,3 +146,52 @@ func TestWebComposeRespectsSendGate(t *testing.T) {
 		t.Fatal("sent while disabled")
 	}
 }
+
+func TestWebAskCitesOnlyHits(t *testing.T) {
+	h := newHarness(t)
+	h.start()
+	id1 := h.deliver("html_only.eml", true)
+	if id1 == 0 {
+		t.Fatal("fixture not stored")
+	}
+	ctx := h.ctx
+	h.prov.askAnswers = []string{`{"answer":"Pierre attend ta validation, voir https://evil.example/x.","cited_refs":[1]}`}
+	text, sources, found, err := h.app.WebAsk(ctx, "où en est le devis de Pierre ?")
+	if err != nil || found != 1 || len(sources) != 1 || sources[0] != id1 {
+		t.Fatalf("ask: %q %v %d %v", text, sources, found, err)
+	}
+	if !strings.Contains(text, "Pierre attend ta validation") || strings.Contains(text, "https://evil.example") {
+		t.Fatalf("answer not defanged: %q", text)
+	}
+	// No hits: no LLM call.
+	before := len(h.askCalls())
+	if _, src, found, err := h.app.WebAsk(ctx, "zzqxw introuvable"); err != nil || found != 0 || src != nil || len(h.askCalls()) != before {
+		t.Fatalf("no hits: %v %d %v", src, found, err)
+	}
+	// One question at a time.
+	h.app.asking.Store(true)
+	if _, _, _, err := h.app.WebAsk(ctx, "devis"); !errors.Is(err, ErrWebAskBusy) {
+		t.Fatalf("busy: %v", err)
+	}
+	h.app.asking.Store(false)
+}
+
+func TestWebComposeAI(t *testing.T) {
+	h := newHarness(t)
+	h.prov.draftAnswers = map[string]string{"Rédige l'objet et le corps": `{"subject":"Devis toiture","body":"Bonjour Pierre,\n\nPeux-tu m'envoyer le devis ?\n\nLouis"}`}
+	h.start()
+	subject, body, err := h.app.WebComposeAI(h.ctx, WebComposeAIRequest{Instructions: "demande le devis à Pierre", To: "Pierre <pierre@example.test>"})
+	if err != nil || subject != "Devis toiture" || !strings.Contains(body, "le devis") {
+		t.Fatalf("compose: %q %q %v", subject, body, err)
+	}
+	last := h.prov.calls[len(h.prov.calls)-1]
+	if !strings.Contains(last.Prompt, "pierre@example.test") || !strings.Contains(last.Prompt, "demande le devis à Pierre") {
+		t.Fatalf("prompt:\n%s", last.Prompt)
+	}
+	if h.ops.draftCount() != 0 {
+		t.Fatal("an AI suggestion must not be saved to Drafts")
+	}
+	if _, _, err := h.app.WebComposeAI(h.ctx, WebComposeAIRequest{}); err == nil {
+		t.Fatal("empty instructions must be refused")
+	}
+}

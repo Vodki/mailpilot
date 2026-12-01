@@ -28,6 +28,7 @@ func newFake(t *testing.T, mode string, timeout time.Duration) (*Provider, strin
 	t.Setenv("FAKE_STDIN_FILE", filepath.Join(dir, "stdin"))
 	t.Setenv("FAKE_ENV_FILE", filepath.Join(dir, "env"))
 	t.Setenv("MAILPILOT_IMAP_PASSWORD", "must-not-leak")
+	t.Setenv("ANTHROPIC_API_KEY", "")
 	p := New(config.ClaudeCLIConfig{Binary: bin, Timeout: timeout, MaxConcurrency: 1},
 		map[string]config.LLMTask{"triage": {Model: "claude-opus-5-5", Effort: "low", MaxBudgetUSD: 0.5}})
 	// FAKE_* are not in the passthrough list; add them for the script only.
@@ -54,10 +55,18 @@ func TestCompleteSuccess(t *testing.T) {
 
 	args, _ := os.ReadFile(filepath.Join(dir, "args"))
 	lines := strings.Split(strings.TrimRight(string(args), "\n"), "\n")
-	for _, want := range []string{"-p", "--bare", "--strict-mcp-config", "--no-session-persistence"} {
+	for _, want := range []string{"-p", "--strict-mcp-config", "--no-session-persistence"} {
 		if !slices.Contains(lines, want) {
 			t.Errorf("missing flag %s in %q", want, lines)
 		}
+	}
+	// --bare ignores OAuth tokens: without an API key it must be absent, and
+	// HOME points at the empty per-call working directory instead.
+	if slices.Contains(lines, "--bare") {
+		t.Errorf("--bare must not be used without ANTHROPIC_API_KEY: %q", lines)
+	}
+	if env, _ := os.ReadFile(filepath.Join(dir, "env")); strings.Contains(string(env), "HOME="+os.Getenv("HOME")+"\n") {
+		t.Error("child process must not see the real HOME")
 	}
 	if i := slices.Index(lines, "--tools"); i < 0 || lines[i+1] != "" {
 		t.Errorf(`--tools "" missing: %q`, lines)
@@ -124,5 +133,15 @@ func TestUnknownTask(t *testing.T) {
 	r.Task = "nope"
 	if _, err := p.Complete(context.Background(), r); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func TestArgsBare(t *testing.T) {
+	task := config.LLMTask{Model: "m"}
+	if !slices.Contains(Args(task, "s", []byte("{}"), true), "--bare") {
+		t.Error("--bare missing with an API key")
+	}
+	if slices.Contains(Args(task, "s", []byte("{}"), false), "--bare") {
+		t.Error("--bare present without an API key")
 	}
 }

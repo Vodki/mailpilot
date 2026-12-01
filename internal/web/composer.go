@@ -32,6 +32,12 @@ type composerVM struct {
 	To, Cc      string
 	Subject     string
 	Body        string
+	// Instructions is the last request to the AI, kept in its field.
+	Instructions string
+	// Unsaved is set when the editor shows an AI text not saved yet: the
+	// send button is hidden until Louis saves, so the saved version can
+	// never leave in place of the one on screen.
+	Unsaved     bool
 	InDrafts    bool
 	Sent        bool
 	SendBlocked string
@@ -80,6 +86,12 @@ func (s *Server) composePage(w http.ResponseWriter, r *http.Request, ws *store.W
 		}
 		vm.Forward, vm.Subject = fwd, forwardSubject(m.Subject)
 	}
+	s.renderComposer(w, r, ws, vm)
+}
+
+// renderComposer shows vm in the pane, or as a page next to the inbox.
+func (s *Server) renderComposer(w http.ResponseWriter, r *http.Request, ws *store.WebSession, vm *composerVM) {
+	ctx := r.Context()
 	if vm.Forward > 0 {
 		if p, err := s.pane(r, vm.Forward, store.ViewInbox, ws); err == nil {
 			vm.Source = p
@@ -138,6 +150,10 @@ func (s *Server) composeSave(w http.ResponseWriter, r *http.Request, ws *store.W
 	fwd, _ := strconv.ParseInt(r.PostFormValue("transferer"), 10, 64)
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	if r.PostFormValue("op") == "ia" {
+		s.composeAI(w, r, ws, id, fwd)
+		return
+	}
 	if r.PostFormValue("op") == "abandonner" {
 		if err := s.comp.CancelComposition(ctx, id); err != nil {
 			s.actionReply(w, r, http.StatusConflict, actionResult{Message: "Impossible : " + err.Error()})
@@ -169,6 +185,48 @@ func (s *Server) composeSave(w http.ResponseWriter, r *http.Request, ws *store.W
 	s.composeReply(w, r, actionResult{OK: true, Message: "Brouillon enregistré dans Brouillons"}, "/ecrire?c="+itoa(newID))
 }
 
+// composeAI fills the editor with the AI's text, without saving it.
+func (s *Server) composeAI(w http.ResponseWriter, r *http.Request, ws *store.WebSession, id, fwd int64) {
+	vm := &composerVM{CSRF: ws.CSRF, ID: id, Forward: fwd, To: r.PostFormValue("to"), Cc: r.PostFormValue("cc"),
+		Subject: r.PostFormValue("subject"), Body: strings.ReplaceAll(r.PostFormValue("body"), "\r\n", "\n"),
+		Instructions: strings.TrimSpace(r.PostFormValue("instructions"))}
+	if id > 0 {
+		c, err := s.st.GetComposition(r.Context(), id)
+		if err != nil || c.Status != "active" {
+			http.Redirect(w, r, "/ecrire", http.StatusSeeOther)
+			return
+		}
+		vm.Version, vm.InDrafts, vm.Forward = c.Version, c.IMAPFolder != "", c.SourcePK
+	}
+	if len(vm.Body) > maxBody || len(vm.Subject) > 500 || len(vm.To)+len(vm.Cc) > 4000 || len(vm.Instructions) > 2000 {
+		vm.Error = "Texte trop long."
+		s.renderComposer(w, r, ws, vm)
+		return
+	}
+	if vm.Instructions == "" {
+		vm.Error = "Dis à l'IA ce que tu veux écrire (par exemple : « demande à Pierre le devis pour vendredi »)."
+		s.renderComposer(w, r, ws, vm)
+		return
+	}
+	// The LLM can take a while: longer than a save, shorter than the
+	// provider's own timeout plus a retry.
+	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Minute)
+	defer cancel()
+	subject, body, err := s.comp.ComposeAI(ctx, ComposeAIRequest{Instructions: vm.Instructions, To: vm.To, Cc: vm.Cc,
+		Subject: vm.Subject, Body: vm.Body, Forward: vm.Forward})
+	if err != nil {
+		vm.Error = "L'IA n'a pas pu rédiger : " + err.Error()
+		s.renderComposer(w, r, ws, vm)
+		return
+	}
+	if subject != "" && vm.Forward == 0 {
+		vm.Subject = subject
+	}
+	vm.Body, vm.Unsaved = body, true
+	vm.SendBlocked = s.comp.SendGate(r.Context())
+	s.renderComposer(w, r, ws, vm)
+}
+
 func (s *Server) composeReply(w http.ResponseWriter, r *http.Request, res actionResult, next string) {
 	res.Redirect = next
 	if strings.Contains(r.Header.Get("Accept"), "application/json") {
@@ -190,12 +248,7 @@ func (s *Server) inboxPage(w http.ResponseWriter, r *http.Request, ws *store.Web
 		return page, false
 	}
 	for _, it := range items {
-		vm := itemVM{ID: it.ID, Href: "/v/inbox?m=" + itoa(it.ID), FromName: displayName(it.From), Subject: orNoSubject(it.Subject),
-			Time: s.fmtListTime(it.ReceivedAt), Unread: unread != nil && it.UIDValidity == val && unread[it.UID],
-			Suspect: it.AIInstructions || it.Category == "spam_probable", Draft: it.HasDraft}
-		if it.Analyzed {
-			vm.Prio, vm.PrioLabel, vm.CatLabel, vm.Summary = it.Priority, prioLabels[it.Priority], catLabels[it.Category], it.Summary
-		}
+		vm := s.item(it, "/v/inbox?m="+itoa(it.ID), val, unread)
 		page.Items = append(page.Items, vm)
 	}
 	counts, err := s.st.ViewCounts(ctx, 1, s.cfg.IMAP.Mailbox)

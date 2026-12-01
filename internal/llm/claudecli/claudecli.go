@@ -41,6 +41,11 @@ type Provider struct {
 	tasks map[string]config.LLMTask
 	sem   chan struct{}
 	env   []string
+	// bare is true when ANTHROPIC_API_KEY is set: --bare only reads an API
+	// key and ignores OAuth tokens (CLAUDE_CODE_OAUTH_TOKEN). With a token,
+	// the child runs without --bare in an empty HOME and working directory,
+	// so no user CLAUDE.md, settings, plugins or memory are loaded.
+	bare bool
 }
 
 // New builds the provider from configuration.
@@ -49,7 +54,8 @@ func New(cfg config.ClaudeCLIConfig, tasks map[string]config.LLMTask) *Provider 
 	if n < 1 {
 		n = 1
 	}
-	return &Provider{cfg: cfg, tasks: tasks, sem: make(chan struct{}, n), env: childEnv(os.LookupEnv)}
+	key, _ := os.LookupEnv("ANTHROPIC_API_KEY")
+	return &Provider{cfg: cfg, tasks: tasks, sem: make(chan struct{}, n), env: childEnv(os.LookupEnv), bare: key != ""}
 }
 
 // Name implements llm.Provider.
@@ -68,12 +74,25 @@ func childEnv(lookup func(string) (string, bool)) []string {
 	return env
 }
 
+// withHome returns env with HOME replaced by home.
+func withHome(env []string, home string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "HOME=") {
+			out = append(out, kv)
+		}
+	}
+	return append(out, "HOME="+home)
+}
+
 // Args returns the fixed command line for a task. Exported for tests and for
 // `mailpilot check`, which prints it.
-func Args(task config.LLMTask, system string, schema json.RawMessage) []string {
-	args := []string{
-		"-p",
-		"--bare",
+func Args(task config.LLMTask, system string, schema json.RawMessage, bare bool) []string {
+	args := []string{"-p"}
+	if bare {
+		args = append(args, "--bare")
+	}
+	args = append(args,
 		"--tools", "",
 		"--strict-mcp-config",
 		"--setting-sources", "",
@@ -83,7 +102,7 @@ func Args(task config.LLMTask, system string, schema json.RawMessage) []string {
 		"--json-schema", string(schema),
 		"--system-prompt", system,
 		"--model", task.Model,
-	}
+	)
 	if task.Effort != "" {
 		args = append(args, "--effort", task.Effort)
 	}
@@ -119,9 +138,12 @@ func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response
 	defer func() { _ = os.RemoveAll(workdir) }()
 
 	start := time.Now()
-	cmd := exec.CommandContext(ctx, p.cfg.Binary, Args(task, req.System, req.Schema)...)
+	cmd := exec.CommandContext(ctx, p.cfg.Binary, Args(task, req.System, req.Schema, p.bare)...)
 	cmd.Dir = workdir
 	cmd.Env = p.env
+	if !p.bare {
+		cmd.Env = withHome(p.env, workdir)
+	}
 	cmd.Stdin = strings.NewReader(req.Prompt)
 	var stderr bytes.Buffer
 	cmd.Stderr = &limitedWriter{buf: &stderr, max: 4096}

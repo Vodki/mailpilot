@@ -28,6 +28,7 @@ imap:
   idle_refresh: 25m      # RFC 2177 : moins de 29 minutes
   poll_interval: 90s     # repli si le serveur n'annonce pas IDLE
   bootstrap_days: 7      # import silencieux au premier démarrage
+  triage_silent: true    # résumer aussi les mails importés en silence (sans notifier)
   timeout: 30s
   # Dossiers des brouillons et des envoyés. Vides : détectés par SPECIAL-USE.
   # Si le serveur n'annonce pas SPECIAL-USE (voir `mailpilot check`), il faut

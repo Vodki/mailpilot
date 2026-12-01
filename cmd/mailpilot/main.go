@@ -199,9 +199,13 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	log := logx.New(stderr, cfg.LogLevel)
 	slog.SetDefault(log)
-	if cfg.Telegram.Token.Empty() || cfg.Telegram.ChatID == 0 {
-		log.Error("telegram.chat_id and MAILPILOT_TELEGRAM_TOKEN are required to run")
+	withTelegram := !cfg.Telegram.Token.Empty() && cfg.Telegram.ChatID != 0
+	if !withTelegram && !cfg.Web.Enabled {
+		log.Error("telegram.chat_id and MAILPILOT_TELEGRAM_TOKEN are required to run without the web interface")
 		return 2
+	}
+	if !withTelegram {
+		log.Warn("telegram not configured: running with the web interface only")
 	}
 
 	s, n, err := openStore(ctx, cfg)
@@ -222,11 +226,16 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
 		log.Error("prompts", "err", err)
 		return 1
 	}
-	tg := telegram.New(cfg.Telegram.APIBase, cfg.Telegram.Token, nil)
+	var tg *telegram.Client
+	var notifier app.Notifier = noNotifier{}
+	if withTelegram {
+		tg = telegram.New(cfg.Telegram.APIBase, cfg.Telegram.Token, nil)
+		notifier = tg
+	}
 	mailOps := mailbox.NewOps(cfg.IMAP)
 	deps := app.Deps{
 		Config: cfg, Store: s, Provider: claudecli.New(cfg.LLM.ClaudeCLI, cfg.LLM.Tasks),
-		Prompts: prompts, TG: tg, Log: log, Version: version,
+		Prompts: prompts, TG: notifier, Log: log, Version: version,
 		Ops: mailOps,
 	}
 	if cfg.Todoist.Enabled {
@@ -247,10 +256,12 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
 		log.Error("start", "err", err)
 		return 1
 	}
-	if err := tg.SetMyCommands(ctx, a.Commands()); err != nil {
-		log.Warn("telegram setMyCommands", "err", err)
+	if withTelegram {
+		if err := tg.SetMyCommands(ctx, a.Commands()); err != nil {
+			log.Warn("telegram setMyCommands", "err", err)
+		}
+		a.Announce(ctx)
 	}
-	a.Announce(ctx)
 
 	// SIGHUP reloads rules.yaml, profile.md and prompts.
 	hup := make(chan os.Signal, 1)
@@ -268,11 +279,14 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
 	}()
 
 	done := make(chan struct{}, 3)
-	workers := 2
-	go func() { a.Bot(tg).Run(ctx); done <- struct{}{} }()
+	workers := 1
 	go func() { _ = w.Run(ctx); done <- struct{}{} }()
+	if withTelegram {
+		workers++
+		go func() { a.Bot(tg).Run(ctx); done <- struct{}{} }()
+	}
 	if cfg.Web.Enabled {
-		ws, err := web.New(web.Deps{Config: cfg, Store: s, Mailbox: webMailbox{mailOps}, Composer: webComposer{a}, Log: log, Version: version})
+		ws, err := web.New(web.Deps{Config: cfg, Store: s, Mailbox: webMailbox{mailOps}, Composer: webComposer{a}, Assistant: webAssistant{a}, Log: log, Version: version})
 		if err != nil {
 			log.Error("web", "err", err)
 			return 1

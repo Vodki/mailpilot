@@ -24,6 +24,17 @@ type Composer interface {
 	Compose(ctx context.Context, r ComposeRequest) (id int64, err error)
 	CancelComposition(ctx context.Context, id int64) error
 	SendComposition(ctx context.Context, id int64, version int) (note string, err error)
+	ComposeAI(ctx context.Context, r ComposeAIRequest) (subject, body string, err error)
+}
+
+// ComposeAIRequest asks the LLM for a new message or a forward note. The
+// result is shown in the editor, unsaved, for Louis to review.
+type ComposeAIRequest struct {
+	Instructions string
+	To, Cc       string
+	Subject      string
+	Body         string
+	Forward      int64
 }
 
 // DraftRequest asks for a new version of the reply to a stored message.
