@@ -218,7 +218,7 @@ func Default() Config {
 				MaxConcurrency: 1,
 			},
 			Tasks: map[string]LLMTask{
-				TaskTriage: {Model: "claude-opus-5-5", Effort: "low", MaxBudgetUSD: 0.5},
+				TaskTriage: {Model: "claude-haiku-5-5", Effort: "low", MaxBudgetUSD: 0.5},
 				TaskDraft:  {Model: "claude-opus-5-5", Effort: "medium", MaxBudgetUSD: 1},
 				TaskAsk:    {Model: "claude-opus-5-5", Effort: "medium", MaxBudgetUSD: 1},
 			},

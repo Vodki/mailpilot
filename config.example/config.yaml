@@ -62,7 +62,7 @@ llm:
     timeout: 90s
     max_concurrency: 1
   tasks:
-    triage: { model: claude-opus-5-5, effort: low,    max_budget_usd: 0.5 }
+    triage: { model: claude-haiku-5-5, effort: low,   max_budget_usd: 0.5 }
     draft:  { model: claude-opus-5-5, effort: medium, max_budget_usd: 1 }
     ask:    { model: claude-opus-5-5, effort: medium, max_budget_usd: 1 }
 
