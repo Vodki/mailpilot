@@ -20,9 +20,12 @@ installer.
   de passe qu'il veut pour l'interface web, et le jeton Claude (il se crée
   en se connectant à son compte Claude dans un navigateur). Demande-les-lui
   ou fais-les-lui saisir lui-même ; ne les invente pas.
-- **Code à déployer** : la branche `claude/project-thread-kvslnl` (PR #11),
-  qui contient les phases 0 à 8 et les correctifs de l'essai réel. Une fois
-  les PR #1 à #11 mergées dans l'ordre, ce sera `main`.
+- **Code à déployer** : `main` (phases 0 à 8, correctifs de l'essai réel,
+  notifications web).
+- **Notifications sur iPhone** : elles passent par le Web Push de la PWA
+  (pas d'app native, pas de compte Apple Developer, pas de Telegram). Il faut
+  que Louis ouvre l'interface en **HTTPS** : voir l'étape 7 et la section
+  « Notifications sur iPhone ».
 
 ## 1. Prérequis du VPS
 
@@ -31,7 +34,10 @@ installer.
 - git.
 - Réseau sortant : `pro3.mail.ovh.net` ports 993 (IMAP) et 587 (SMTP),
   `api.anthropic.com` et `claude.ai` en HTTPS (le LLM, et le téléchargement de
-  Claude Code au build), `proxy.golang.org` au build.
+  Claude Code au build), `proxy.golang.org` au build, et pour les
+  notifications les services push en HTTPS : `web.push.apple.com` (iPhone,
+  Safari), `fcm.googleapis.com` (Chrome, Android),
+  `updates.push.services.mozilla.com` (Firefox).
 - Aucun port entrant à ouvrir à part SSH : l'interface web reste sur le
   loopback du VPS (étape 7 pour y accéder).
 
@@ -40,7 +46,7 @@ installer.
 ```sh
 git clone https://github.com/Vodki/mailpilot.git
 cd mailpilot
-git checkout claude/project-thread-kvslnl   # ou main une fois les PR mergées
+git checkout main
 ```
 
 ## 3. Configuration : `config/config.yaml`
@@ -84,7 +90,9 @@ web:
   enabled: true
   listen: 0.0.0.0:8484   # avec Docker : écoute dans le conteneur…
   allow_remote: true     # …et n'est publié que sur le loopback de l'hôte (étape 6)
-  public_url: ""         # https://… seulement si tu mets un proxy HTTPS devant
+  public_url: ""         # l'adresse https://… de l'étape 7 (obligatoire pour les notifications iPhone)
+  push:
+    enabled: true        # notifications web des mails importants (défaut)
 ```
 
 Les noms des dossiers OVH dépendent de la langue de la boîte. En cas de
@@ -113,6 +121,7 @@ Variables attendues (valeurs entre apostrophes simples) :
 | `MAILPILOT_SMTP_PASSWORD` | non | seulement s'il diffère du mot de passe IMAP |
 | `MAILPILOT_TELEGRAM_TOKEN` | non | laisser vide (mode web seul) |
 | `MAILPILOT_TODOIST_TOKEN` | non | laisser vide |
+| `MAILPILOT_VAPID_PRIVATE_KEY` | non | laisser vide : mailpilot crée la clé des notifications au premier démarrage et la garde dans sa base |
 
 **Hash du mot de passe web** (Louis tape le mot de passe, 12 caractères
 minimum ; seul le hash s'affiche) :
@@ -198,6 +207,59 @@ L'interface écoute sur `127.0.0.1:8484` du VPS. Au choix :
 
 Connexion avec le mot de passe web choisi par Louis. Sur téléphone,
 « Ajouter à l'écran d'accueil » installe l'application.
+
+**Pour les notifications iPhone, l'interface doit être servie en HTTPS**
+avec un certificat valide (exigence d'Apple pour le Web Push). Le tunnel SSH
+(http://localhost) convient à un ordinateur, pas à l'iPhone. Avec
+Tailscale, `tailscale serve` fournit ce HTTPS tout seul (adresse
+`https://<machine>.<tailnet>.ts.net`, à activer une fois : HTTPS
+certificates dans la console Tailscale, onglet DNS). Avec un proxy public,
+Caddy obtient le certificat tout seul :
+
+```
+mail.exemple.fr {
+    reverse_proxy 127.0.0.1:8484
+}
+```
+
+Dans les deux cas, mettre cette adresse `https://…` dans `web.public_url`,
+puis redémarrer le conteneur.
+
+## 7 bis. Notifications sur iPhone
+
+Rien à configurer côté serveur : la clé VAPID (qui signe les notifications)
+est créée au premier démarrage et rangée dans la base (`/data`). Elle
+survit aux mises à jour tant que le volume est conservé ; si la base est
+perdue, il suffit de réactiver les notifications sur l'iPhone.
+
+Ce que Louis fait sur son iPhone (iOS 16.4 ou plus récent) :
+
+1. Ouvrir l'adresse `https://…` de l'étape 7 dans **Safari** (avec
+   Tailscale : l'app Tailscale connectée).
+2. Partager › **Sur l'écran d'accueil**, puis ouvrir mailpilot **depuis
+   cette icône** (dans Safari, iOS ne propose pas les notifications web).
+3. Se connecter, toucher la cloche en haut, **Activer les notifications**,
+   puis **Autoriser**.
+4. **Envoyer un test** : une notification doit arriver en quelques secondes.
+
+Ensuite, chaque mail que l'IA classe urgent ou important (ceux qui allaient
+sur Telegram) arrive en notification : priorité et expéditeur en titre,
+objet et résumé en texte. Toucher la notification ouvre le mail. Les
+newsletters, mails normaux et spams n'envoient rien. Le contenu est chiffré
+de bout en bout jusqu'à l'iPhone : Apple ne le lit pas.
+
+Bon à savoir :
+
+- Les notifications arrivent même si Tailscale est coupé sur l'iPhone
+  (elles passent par Apple) ; il faut Tailscale pour ouvrir le mail ensuite.
+- Le log montre `web push sent … devices=1` à chaque envoi, et
+  `push subscription removed` si l'iPhone s'est désabonné (app supprimée de
+  l'écran d'accueil, autorisation retirée).
+- Sur Mac ou PC, la même cloche fonctionne dans Safari, Chrome ou Firefox,
+  y compris en local sur http://127.0.0.1:8484.
+- Rien n'arrive : vérifier la cloche (« Notifications activées »), les
+  Réglages iOS › Notifications › mailpilot, le mode Concentration, et que le
+  VPS joint `web.push.apple.com` en HTTPS.
 
 ## 8. Exploitation
 

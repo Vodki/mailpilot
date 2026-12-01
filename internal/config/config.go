@@ -153,9 +153,24 @@ type WebConfig struct {
 	// MarkReadOnOpen sets \Seen when Louis opens a mail in the interface
 	// (never when the list or a notification shows it).
 	MarkReadOnOpen bool `yaml:"mark_read_on_open"`
+	// Push sends Web Push notifications for important mail to the browsers
+	// that asked for them (the iPhone home screen app needs HTTPS).
+	Push PushConfig `yaml:"push"`
 
 	// PasswordHash is an argon2id PHC string (mailpilot web-password).
 	PasswordHash Secret `yaml:"-"`
+}
+
+// PushConfig configures Web Push notifications.
+type PushConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// Subject is the contact given to the push services (mailto: or
+	// https:). Empty: public_url, else the mailbox address.
+	Subject string `yaml:"subject"`
+
+	// PrivateKey is the VAPID private key. Empty: generated on first start
+	// and kept in the database.
+	PrivateKey Secret `yaml:"-"`
 }
 
 // LLM task names.
@@ -216,7 +231,8 @@ func Default() Config {
 		},
 		Digest:    DigestConfig{Times: []string{"08:30", "18:00"}},
 		Retention: RetentionCfg{BodyDays: 30},
-		Web:       WebConfig{Listen: "127.0.0.1:8484", SessionTTL: 30 * 24 * time.Hour, MarkReadOnOpen: true},
+		Web: WebConfig{Listen: "127.0.0.1:8484", SessionTTL: 30 * 24 * time.Hour, MarkReadOnOpen: true,
+			Push: PushConfig{Enabled: true}},
 	}
 }
 
@@ -262,11 +278,12 @@ func decodeStrict(data []byte, out *Config) error {
 // Environment variable names for secrets. Each also accepts a NAME_FILE
 // variant pointing to a mounted file.
 const (
-	EnvIMAPPassword  = "MAILPILOT_IMAP_PASSWORD"
-	EnvSMTPPassword  = "MAILPILOT_SMTP_PASSWORD"
-	EnvTelegramToken = "MAILPILOT_TELEGRAM_TOKEN"
-	EnvTodoistToken  = "MAILPILOT_TODOIST_TOKEN"
-	EnvWebPassword   = "MAILPILOT_WEB_PASSWORD_HASH"
+	EnvIMAPPassword    = "MAILPILOT_IMAP_PASSWORD"
+	EnvSMTPPassword    = "MAILPILOT_SMTP_PASSWORD"
+	EnvTelegramToken   = "MAILPILOT_TELEGRAM_TOKEN"
+	EnvTodoistToken    = "MAILPILOT_TODOIST_TOKEN"
+	EnvWebPassword     = "MAILPILOT_WEB_PASSWORD_HASH"
+	EnvVAPIDPrivateKey = "MAILPILOT_VAPID_PRIVATE_KEY"
 )
 
 func loadSecrets(cfg *Config, env Env) error {
@@ -287,6 +304,9 @@ func loadSecrets(cfg *Config, env Env) error {
 		return err
 	}
 	if cfg.Web.PasswordHash, err = secretFromEnv(env, EnvWebPassword); err != nil {
+		return err
+	}
+	if cfg.Web.Push.PrivateKey, err = secretFromEnv(env, EnvVAPIDPrivateKey); err != nil {
 		return err
 	}
 	return nil
@@ -426,6 +446,9 @@ func (c *Config) validateWeb(add func(string, ...any)) {
 		} else if u.Scheme != "https" && w.AllowRemote {
 			add("web.public_url must use https when web.allow_remote is true")
 		}
+	}
+	if p := w.Push.Subject; p != "" && !strings.HasPrefix(p, "mailto:") && !strings.HasPrefix(p, "https://") {
+		add("web.push.subject must start with mailto: or https://, got %q", p)
 	}
 	if w.SessionTTL < time.Hour || w.SessionTTL > 90*24*time.Hour {
 		add("web.session_ttl must be between 1h and 2160h")

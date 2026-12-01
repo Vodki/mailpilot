@@ -312,3 +312,145 @@ document.addEventListener('keydown', (e) => {
 if ($('#list')) live();
 if ($('.mail')) markOnOpen();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+// ---------- notifications (Web Push) ----------
+// The bell in the header opens a small panel: activate notifications on
+// this device, send a test, or turn them off. On iPhone, Web Push works
+// only from the app added to the home screen, and only after a tap.
+
+const pushPanel = $('#push');
+const pushBell = $('#push-toggle');
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let pushReg = null;
+
+function b64uToBytes(s) {
+  const b = s.replace(/-/g, '+').replace(/_/g, '/');
+  return Uint8Array.from(atob(b + '='.repeat((4 - b.length % 4) % 4)), (c) => c.charCodeAt(0));
+}
+
+function bytesToB64u(buf) {
+  return btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+const pushTexts = {
+  http: 'Les notifications demandent une adresse en HTTPS (voir le guide de déploiement).',
+  'ios-install': 'Pour les notifications sur iPhone : touche Partager puis « Sur l\'écran d\'accueil », et ouvre mailpilot depuis cette icône.',
+  unsupported: 'Ce navigateur ne gère pas les notifications web.',
+  denied: 'Notifications bloquées pour mailpilot. Autorise-les dans les réglages de l\'appareil (iPhone : Réglages › Notifications › mailpilot).',
+  off: 'Reçois une notification quand un mail important arrive.',
+  on: 'Notifications activées sur cet appareil pour les mails importants.',
+};
+
+async function pushState() {
+  if (!window.isSecureContext) return { s: 'http' };
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    return { s: isIOS && !standalone ? 'ios-install' : 'unsupported' };
+  }
+  if (Notification.permission === 'denied') return { s: 'denied' };
+  pushReg = await navigator.serviceWorker.ready;
+  const sub = await pushReg.pushManager.getSubscription();
+  return { s: sub ? 'on' : 'off', sub };
+}
+
+function dismissedRecently() {
+  try { return Date.now() - Number(localStorage.getItem('mp-push-dismissed') || 0) < 30 * 864e5; } catch { return false; }
+}
+
+function showPush(state, open) {
+  $('#push-state').textContent = pushTexts[state];
+  pushPanel.querySelectorAll('[data-push]').forEach((b) => {
+    const op = b.dataset.push;
+    b.hidden = !(op === 'fermer' || (op === 'abonner' && state === 'off') || ((op === 'tester' || op === 'desabonner') && state === 'on'));
+  });
+  pushBell.hidden = state === 'unsupported';
+  pushBell.classList.toggle('on', state === 'on');
+  if (open !== undefined) {
+    pushPanel.hidden = !open;
+    pushBell.setAttribute('aria-expanded', String(open));
+  }
+}
+
+async function postPush(op, fields = {}) {
+  const body = new URLSearchParams({ csrf: document.body.dataset.csrf, op, ...fields });
+  try {
+    const res = await fetch('/notifications', { method: 'POST', body, credentials: 'same-origin', headers: { Accept: 'application/json' } });
+    if (res.status === 401) { location.href = '/login'; return { ok: false }; }
+    return await res.json().catch(() => ({ ok: false, message: 'Erreur ' + res.status }));
+  } catch { return { ok: false, message: 'Réseau indisponible' }; }
+}
+
+function subFields(sub) {
+  return { endpoint: sub.endpoint, p256dh: bytesToB64u(sub.getKey('p256dh')), auth: bytesToB64u(sub.getKey('auth')) };
+}
+
+async function pushClick(op, btn) {
+  if (op === 'fermer') {
+    try { localStorage.setItem('mp-push-dismissed', String(Date.now())); } catch { /* private mode */ }
+    showPush((await pushState()).s, false);
+    return;
+  }
+  btn.disabled = true;
+  try {
+    if (op === 'abonner') {
+      // subscribe() must run straight from the tap: Safari asks for the
+      // permission only then.
+      let sub;
+      try {
+        sub = await pushReg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(pushPanel.dataset.key) });
+      } catch {
+        const st = await pushState();
+        showPush(st.s);
+        toast(st.s === 'denied' ? 'Notifications refusées.' : 'Impossible d\'activer les notifications ici.');
+        return;
+      }
+      const data = await postPush('abonner', subFields(sub));
+      toast(data.message);
+      if (!data.ok) await sub.unsubscribe().catch(() => {});
+    } else if (op === 'desabonner') {
+      const sub = await pushReg.pushManager.getSubscription();
+      if (sub) {
+        await postPush('desabonner', { endpoint: sub.endpoint });
+        await sub.unsubscribe().catch(() => {});
+      }
+      toast('Notifications coupées sur cet appareil');
+    } else if (op === 'tester') {
+      toast((await postPush('tester')).message);
+    }
+    showPush((await pushState()).s);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function initPush() {
+  let st = await pushState();
+  if (st.s === 'on') {
+    // A subscription made with another server key cannot receive anything.
+    const key = st.sub.options && st.sub.options.applicationServerKey;
+    if (key && bytesToB64u(key) !== pushPanel.dataset.key) {
+      await st.sub.unsubscribe().catch(() => {});
+      st = await pushState();
+    } else {
+      // Once per session, remind the server of this device (it may have
+      // been dropped, or its keys refreshed).
+      let synced = false;
+      try { synced = sessionStorage.getItem('mp-push-synced') === st.sub.endpoint; } catch { /* private mode */ }
+      if (!synced) {
+        const data = await postPush('abonner', subFields(st.sub));
+        if (data.ok) try { sessionStorage.setItem('mp-push-synced', st.sub.endpoint); } catch { /* private mode */ }
+      }
+    }
+  }
+  showPush(st.s, (st.s === 'off' || st.s === 'ios-install') && !dismissedRecently());
+  pushBell.addEventListener('click', async () => {
+    const open = pushPanel.hidden;
+    showPush((await pushState()).s, open);
+  });
+  pushPanel.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-push]');
+    if (b) pushClick(b.dataset.push, b);
+  });
+}
+
+if (pushPanel && pushBell) initPush().catch(() => {});

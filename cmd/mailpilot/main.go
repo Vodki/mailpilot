@@ -29,6 +29,7 @@ import (
 	"github.com/Vodki/mailpilot/internal/telegram"
 	"github.com/Vodki/mailpilot/internal/todoist"
 	"github.com/Vodki/mailpilot/internal/web"
+	"github.com/Vodki/mailpilot/internal/webpush"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -238,6 +239,14 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
 		Prompts: prompts, TG: notifier, Log: log, Version: version,
 		Ops: mailOps,
 	}
+	var pushSvc *webpush.Service
+	if cfg.Web.Enabled && cfg.Web.Push.Enabled {
+		if pushSvc, err = webpush.NewService(ctx, cfg, s, log); err != nil {
+			log.Error("web push", "err", err)
+			return 1
+		}
+		deps.Push = appPusher{pushSvc}
+	}
 	if cfg.Todoist.Enabled {
 		if cfg.Todoist.Token.Empty() {
 			log.Error("todoist.enabled is true but MAILPILOT_TODOIST_TOKEN is empty")
@@ -286,7 +295,11 @@ func cmdRun(ctx context.Context, args []string, stderr io.Writer) int {
 		go func() { a.Bot(tg).Run(ctx); done <- struct{}{} }()
 	}
 	if cfg.Web.Enabled {
-		ws, err := web.New(web.Deps{Config: cfg, Store: s, Mailbox: webMailbox{mailOps}, Composer: webComposer{a}, Assistant: webAssistant{a}, Log: log, Version: version})
+		wd := web.Deps{Config: cfg, Store: s, Mailbox: webMailbox{mailOps}, Composer: webComposer{a}, Assistant: webAssistant{a}, Log: log, Version: version}
+		if pushSvc != nil {
+			wd.Push = webPusher{pushSvc}
+		}
+		ws, err := web.New(wd)
 		if err != nil {
 			log.Error("web", "err", err)
 			return 1

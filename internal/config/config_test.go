@@ -126,6 +126,8 @@ func TestWebConfig(t *testing.T) {
 		{"public allowed", "web:\n  enabled: true\n  listen: 0.0.0.0:8484\n  allow_remote: true\n  public_url: https://mail.example.com\n", hash, ""},
 		{"public needs https", "web:\n  enabled: true\n  listen: 0.0.0.0:8484\n  allow_remote: true\n  public_url: http://mail.example.com\n", hash, "must use https"},
 		{"bad listen", "web:\n  enabled: true\n  listen: nope\n", hash, "must be host:port"},
+		{"push subject", "web:\n  enabled: true\n  push:\n    subject: mailto:moi@example.com\n", hash, ""},
+		{"bad push subject", "web:\n  enabled: true\n  push:\n    subject: moi@example.com\n", hash, "web.push.subject"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

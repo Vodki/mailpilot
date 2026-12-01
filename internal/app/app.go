@@ -54,6 +54,7 @@ type Deps struct {
 	TG       Notifier
 	Todoist  TaskCreator // nil disables reminders
 	Ops      MailOps     // nil disables drafts
+	Push     Pusher      // nil disables Web Push
 	Send     SendFunc    // nil = reply.Send
 	Log      *slog.Logger
 	Version  string
@@ -69,6 +70,7 @@ type App struct {
 	tg       Notifier
 	todo     TaskCreator // nil when Todoist is disabled
 	ops      MailOps     // IMAP writes (drafts, sent, \Seen); nil disables drafts
+	push     Pusher      // Web Push; nil when disabled
 	sendMail SendFunc
 	drafter  atomic.Pointer[analysis.Drafter]
 	asker    atomic.Pointer[analysis.Asker]
@@ -104,7 +106,7 @@ func New(d Deps) (*App, error) {
 		return nil, err
 	}
 	a := &App{
-		cfg: d.Config, st: d.Store, provider: d.Provider, tg: d.TG, todo: d.Todoist, ops: d.Ops, sendMail: d.Send,
+		cfg: d.Config, st: d.Store, provider: d.Provider, tg: d.TG, todo: d.Todoist, ops: d.Ops, push: d.Push, sendMail: d.Send,
 		log: d.Log, version: d.Version, now: d.Now, started: d.Now(),
 		self:  map[string]bool{strings.ToLower(d.Config.IMAP.Username): true},
 		queue: make(chan int64, 1024),

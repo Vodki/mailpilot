@@ -88,3 +88,6 @@ web:
   public_url: ""           # https://… si servi derrière un proxy HTTPS (cookies Secure)
   session_ttl: 720h        # durée d'une session (30 jours)
   mark_read_on_open: true  # marquer lu quand tu ouvres un mail (jamais quand il apparaît dans la liste)
+  push:
+    enabled: true          # notifications sur téléphone/navigateur pour les mails importants (HTTPS requis, sauf sur le loopback)
+    subject: ""            # contact donné à Apple/Google (mailto: ou https://) ; vide = public_url, sinon l'adresse de la boîte

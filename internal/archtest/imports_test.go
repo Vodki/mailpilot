@@ -70,7 +70,7 @@ func TestLLMHasNoSideEffectImports(t *testing.T) {
 func TestWebActsOnlyThroughItsInterfaces(t *testing.T) {
 	forbidden := []string{
 		module + "/internal/reply", module + "/internal/mailbox", module + "/internal/telegram",
-		module + "/internal/todoist", module + "/internal/app",
+		module + "/internal/todoist", module + "/internal/app", module + "/internal/webpush",
 	}
 	for pkg, imps := range imports(t) {
 		if pkg != module+"/internal/web" {
