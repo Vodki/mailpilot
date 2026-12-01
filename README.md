@@ -250,6 +250,9 @@ stricte et une limite de 5 essais de mot de passe par quart d'heure.
 
 ## Déploiement sur un VPS
 
+Guide complet, pas à pas, avec la configuration OVH validée en réel :
+[DEPLOY.md](DEPLOY.md). Résumé :
+
 Prérequis : un petit VPS (1 vCPU, 1 Go de RAM suffisent) avec Docker et le
 plugin compose. Aucun port entrant n'est nécessaire : IMAP, SMTP, Telegram
 (long polling) et le LLM sont des connexions sortantes, et l'interface web
