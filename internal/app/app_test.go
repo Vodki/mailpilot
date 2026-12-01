@@ -342,13 +342,52 @@ func TestPauseDefersToCatchUpDigest(t *testing.T) {
 }
 
 func TestBootstrapIsSilentAndSkipsLLM(t *testing.T) {
-	h := newHarness(t)
+	h := newHarness(t, func(c *config.Config) { c.IMAP.TriageSilent = false })
 	h.start()
 	id := h.deliver("gmail_reply.eml", true)
 	time.Sleep(50 * time.Millisecond)
 	m, _ := h.st.GetMessage(h.ctx, id)
 	if m.Delivery != store.DeliverySilent || m.State != store.StateSkipped || h.prov.count() != 0 || len(h.tg.Texts()) != 0 {
 		t.Fatalf("bootstrap message %+v, llm calls %d", m, h.prov.count())
+	}
+}
+
+func TestSilentImportIsSummarizedWithoutNotification(t *testing.T) {
+	h := newHarness(t)
+	h.start()
+	id := h.deliver("gmail_reply.eml", true)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		m, _ := h.st.GetMessage(h.ctx, id)
+		if m.State == store.StateAnalyzed {
+			if m.Delivery != store.DeliverySilent || len(h.tg.Texts()) != 0 {
+				t.Fatalf("silent import must not notify: %+v, texts %v", m, h.tg.Texts())
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("silent import not summarized: state %q", m.State)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestSilentImportsFromBeforeAreRequeued(t *testing.T) {
+	h := newHarness(t)
+	// Imported by an older version: skipped without analysis.
+	id := h.deliver("gmail_reply.eml", true)
+	_ = h.st.SetState(h.ctx, id, store.StateSkipped, "")
+	h.start()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		m, _ := h.st.GetMessage(h.ctx, id)
+		if m.State == store.StateAnalyzed {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("old silent import not requeued: state %q", m.State)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

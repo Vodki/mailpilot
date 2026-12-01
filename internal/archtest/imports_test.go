@@ -62,3 +62,26 @@ func TestLLMHasNoSideEffectImports(t *testing.T) {
 		}
 	}
 }
+
+// Rule: the web interface reaches the mailbox and the outside world only
+// through the narrow interfaces cmd/mailpilot hands it (web.Mailbox: read,
+// mark read, move; nothing deletes for good), so it imports nothing that can
+// send, notify or change a mailbox by itself.
+func TestWebActsOnlyThroughItsInterfaces(t *testing.T) {
+	forbidden := []string{
+		module + "/internal/reply", module + "/internal/mailbox", module + "/internal/telegram",
+		module + "/internal/todoist", module + "/internal/app",
+	}
+	for pkg, imps := range imports(t) {
+		if pkg != module+"/internal/web" {
+			continue
+		}
+		for _, imp := range imps {
+			for _, f := range forbidden {
+				if imp == f {
+					t.Errorf("%s must not import %s", pkg, imp)
+				}
+			}
+		}
+	}
+}

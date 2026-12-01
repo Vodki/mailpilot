@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -38,6 +40,7 @@ type Config struct {
 	Todoist     TodoistConfig  `yaml:"todoist"`
 	Digest      DigestConfig   `yaml:"digest"`
 	Retention   RetentionCfg   `yaml:"retention"`
+	Web         WebConfig      `yaml:"web"`
 
 	// Location is Timezone resolved at load time.
 	Location *time.Location `yaml:"-"`
@@ -45,20 +48,27 @@ type Config struct {
 
 // IMAPConfig describes the monitored mailbox.
 type IMAPConfig struct {
-	Host               string        `yaml:"host"`
-	Port               int           `yaml:"port"`
-	Security           Security      `yaml:"security"`
-	Username           string        `yaml:"username"`
-	Mailbox            string        `yaml:"mailbox"`
-	IdleRefresh        time.Duration `yaml:"idle_refresh"`
-	PollInterval       time.Duration `yaml:"poll_interval"`
-	BootstrapDays      int           `yaml:"bootstrap_days"`
+	Host          string        `yaml:"host"`
+	Port          int           `yaml:"port"`
+	Security      Security      `yaml:"security"`
+	Username      string        `yaml:"username"`
+	Mailbox       string        `yaml:"mailbox"`
+	IdleRefresh   time.Duration `yaml:"idle_refresh"`
+	PollInterval  time.Duration `yaml:"poll_interval"`
+	BootstrapDays int           `yaml:"bootstrap_days"`
+	// TriageSilent also summarizes the mails imported silently (bootstrap,
+	// or received while mailpilot was stopped), without notifying.
+	TriageSilent       bool          `yaml:"triage_silent"`
 	InsecureSkipVerify bool          `yaml:"insecure_skip_verify"`
 	Timeout            time.Duration `yaml:"timeout"`
 	// Folders for drafts and sent copies. Empty: detected with SPECIAL-USE;
 	// without SPECIAL-USE they must be set, or drafts are refused.
 	DraftsFolder string `yaml:"drafts_folder"`
 	SentFolder   string `yaml:"sent_folder"`
+	// Folders for the web "Archiver" and "Supprimer" buttons, detected the
+	// same way. Deleting only ever moves to the trash.
+	ArchiveFolder string `yaml:"archive_folder"`
+	TrashFolder   string `yaml:"trash_folder"`
 	// SaveSent appends a copy of each sent reply to the sent folder (turn
 	// off if the server already does it).
 	SaveSent bool `yaml:"save_sent"`
@@ -132,6 +142,22 @@ type RetentionCfg struct {
 	BodyDays int `yaml:"body_days"`
 }
 
+// WebConfig configures the web interface (off by default). It listens on
+// the loopback interface unless allow_remote is set.
+type WebConfig struct {
+	Enabled     bool          `yaml:"enabled"`
+	Listen      string        `yaml:"listen"`
+	AllowRemote bool          `yaml:"allow_remote"`
+	PublicURL   string        `yaml:"public_url"`
+	SessionTTL  time.Duration `yaml:"session_ttl"`
+	// MarkReadOnOpen sets \Seen when Louis opens a mail in the interface
+	// (never when the list or a notification shows it).
+	MarkReadOnOpen bool `yaml:"mark_read_on_open"`
+
+	// PasswordHash is an argon2id PHC string (mailpilot web-password).
+	PasswordHash Secret `yaml:"-"`
+}
+
 // LLM task names.
 const (
 	TaskTriage = "triage"
@@ -157,6 +183,7 @@ func Default() Config {
 			IdleRefresh:   25 * time.Minute,
 			PollInterval:  90 * time.Second,
 			BootstrapDays: 7,
+			TriageSilent:  true,
 			Timeout:       30 * time.Second,
 			SaveSent:      true,
 		},
@@ -189,6 +216,7 @@ func Default() Config {
 		},
 		Digest:    DigestConfig{Times: []string{"08:30", "18:00"}},
 		Retention: RetentionCfg{BodyDays: 30},
+		Web:       WebConfig{Listen: "127.0.0.1:8484", SessionTTL: 30 * 24 * time.Hour, MarkReadOnOpen: true},
 	}
 }
 
@@ -238,6 +266,7 @@ const (
 	EnvSMTPPassword  = "MAILPILOT_SMTP_PASSWORD"
 	EnvTelegramToken = "MAILPILOT_TELEGRAM_TOKEN"
 	EnvTodoistToken  = "MAILPILOT_TODOIST_TOKEN"
+	EnvWebPassword   = "MAILPILOT_WEB_PASSWORD_HASH"
 )
 
 func loadSecrets(cfg *Config, env Env) error {
@@ -255,6 +284,9 @@ func loadSecrets(cfg *Config, env Env) error {
 		return err
 	}
 	if cfg.Todoist.Token, err = secretFromEnv(env, EnvTodoistToken); err != nil {
+		return err
+	}
+	if cfg.Web.PasswordHash, err = secretFromEnv(env, EnvWebPassword); err != nil {
 		return err
 	}
 	return nil
@@ -357,6 +389,7 @@ func (c *Config) validate() error {
 	if c.Retention.BodyDays < 1 {
 		add("retention.body_days must be >= 1")
 	}
+	c.validateWeb(add)
 	return errors.Join(errs...)
 }
 
@@ -365,3 +398,36 @@ func (c IMAPConfig) Address() string { return fmt.Sprintf("%s:%d", c.Host, c.Por
 
 // Address returns host:port.
 func (c SMTPConfig) Address() string { return fmt.Sprintf("%s:%d", c.Host, c.Port) }
+
+func (c *Config) validateWeb(add func(string, ...any)) {
+	w := c.Web
+	if !w.Enabled {
+		return
+	}
+	host, port, err := net.SplitHostPort(w.Listen)
+	if err != nil || port == "" {
+		add("web.listen must be host:port, got %q", w.Listen)
+		return
+	}
+	ip := net.ParseIP(host)
+	loopback := host == "localhost" || (ip != nil && ip.IsLoopback())
+	if !loopback && !w.AllowRemote {
+		add("web.listen %q is not a loopback address: set web.allow_remote: true to expose the interface (behind HTTPS)", w.Listen)
+	}
+	if w.PasswordHash.Empty() {
+		add("web.enabled is true but %s is empty (generate it with: mailpilot web-password)", EnvWebPassword)
+	} else if !strings.HasPrefix(w.PasswordHash.Reveal(), "$argon2id$") {
+		add("%s must be an argon2id hash (mailpilot web-password)", EnvWebPassword)
+	}
+	if w.PublicURL != "" {
+		u, err := url.Parse(w.PublicURL)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			add("web.public_url must be an absolute http(s) URL, got %q", w.PublicURL)
+		} else if u.Scheme != "https" && w.AllowRemote {
+			add("web.public_url must use https when web.allow_remote is true")
+		}
+	}
+	if w.SessionTTL < time.Hour || w.SessionTTL > 90*24*time.Hour {
+		add("web.session_ttl must be between 1h and 2160h")
+	}
+}

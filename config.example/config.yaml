@@ -28,12 +28,18 @@ imap:
   idle_refresh: 25m      # RFC 2177 : moins de 29 minutes
   poll_interval: 90s     # repli si le serveur n'annonce pas IDLE
   bootstrap_days: 7      # import silencieux au premier démarrage
+  triage_silent: true    # résumer aussi les mails importés en silence (sans notifier)
   timeout: 30s
   # Dossiers des brouillons et des envoyés. Vides : détectés par SPECIAL-USE.
   # Si le serveur n'annonce pas SPECIAL-USE (voir `mailpilot check`), il faut
   # les renseigner, sinon les brouillons sont refusés.
   drafts_folder: ""
   sent_folder: ""
+  # Dossiers des boutons « Archiver » et « Supprimer » de l'interface web,
+  # détectés de la même façon. Supprimer ne fait que déplacer vers la
+  # corbeille : mailpilot n'efface jamais définitivement un mail.
+  archive_folder: ""
+  trash_folder: ""
   save_sent: true        # copie des réponses envoyées dans sent_folder
 
 smtp:
@@ -72,3 +78,13 @@ digest:
 
 retention:
   body_days: 30
+
+# Interface web (boîte mail augmentée). Coupée par défaut. Le mot de passe
+# vient de MAILPILOT_WEB_PASSWORD_HASH (mailpilot web-password).
+web:
+  enabled: false
+  listen: 127.0.0.1:8484   # loopback seulement ; Tailscale ou tunnel SSH pour y accéder
+  allow_remote: false      # true pour écouter ailleurs que sur le loopback (Docker, proxy HTTPS)
+  public_url: ""           # https://… si servi derrière un proxy HTTPS (cookies Secure)
+  session_ttl: 720h        # durée d'une session (30 jours)
+  mark_read_on_open: true  # marquer lu quand tu ouvres un mail (jamais quand il apparaît dans la liste)
