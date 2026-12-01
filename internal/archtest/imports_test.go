@@ -30,14 +30,14 @@ func imports(t *testing.T) map[string][]string {
 // Rule 3: no email leaves without the reply package's confirmation flow, so
 // only internal/reply may hold an SMTP client.
 func TestOnlyReplyImportsSMTP(t *testing.T) {
-	allowed := module + "/internal/reply"
+	allowed := map[string]bool{module + "/internal/reply": true, module + "/internal/reply/smtptest": true}
 	for pkg, imps := range imports(t) {
 		for _, imp := range imps {
 			if imp == "net/smtp" {
 				t.Errorf("%s imports net/smtp; use go-smtp inside internal/reply", pkg)
 			}
-			if strings.HasPrefix(imp, "github.com/emersion/go-smtp") && pkg != allowed {
-				t.Errorf("%s imports %s; only %s may", pkg, imp, allowed)
+			if strings.HasPrefix(imp, "github.com/emersion/go-smtp") && !allowed[pkg] {
+				t.Errorf("%s imports %s; only internal/reply may", pkg, imp)
 			}
 		}
 	}
@@ -51,6 +51,29 @@ func TestLLMHasNoSideEffectImports(t *testing.T) {
 	}
 	for pkg, imps := range imports(t) {
 		if !strings.HasPrefix(pkg, module+"/internal/llm") {
+			continue
+		}
+		for _, imp := range imps {
+			for _, f := range forbidden {
+				if imp == f {
+					t.Errorf("%s must not import %s", pkg, imp)
+				}
+			}
+		}
+	}
+}
+
+// Rule: the web interface reaches the mailbox and the outside world only
+// through the narrow interfaces cmd/mailpilot hands it (web.Mailbox: read,
+// mark read, move; nothing deletes for good), so it imports nothing that can
+// send, notify or change a mailbox by itself.
+func TestWebActsOnlyThroughItsInterfaces(t *testing.T) {
+	forbidden := []string{
+		module + "/internal/reply", module + "/internal/mailbox", module + "/internal/telegram",
+		module + "/internal/todoist", module + "/internal/app",
+	}
+	for pkg, imps := range imports(t) {
+		if pkg != module+"/internal/web" {
 			continue
 		}
 		for _, imp := range imps {
