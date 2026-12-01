@@ -78,6 +78,11 @@ make lint                 # golangci-lint v2
 
 ### 1. Le bot Telegram
 
+Facultatif si l'interface web est activée (`web.enabled: true`) : sans
+`telegram.chat_id` ni `MAILPILOT_TELEGRAM_TOKEN`, mailpilot tourne en mode
+web seul (tri, résumés et brouillons visibles dans l'interface, aucune
+notification).
+
 1. Dans Telegram, ouvre une conversation avec **@BotFather**, envoie
    `/newbot`, choisis un nom puis un identifiant finissant par `bot`.
 2. BotFather répond avec un jeton du type `123456789:AA…` : c'est
@@ -206,7 +211,11 @@ Ce que tu peux faire depuis l'interface :
   L'envoi reste coupé tant que `smtp.send_enabled` vaut `false`, et la pause
   ainsi que la limite d'envois par heure s'appliquent.
 - **Nouveau message** et **Transférer** : tu tapes toi-même les
-  destinataires (vérifiés à l'enregistrement, 20 au plus). Le brouillon est
+  destinataires (vérifiés à l'enregistrement, 20 au plus). « Rédiger avec
+  l'IA » écrit l'objet et le texte à partir d'une consigne (« demande à
+  Pierre le devis pour vendredi ») ; « Réécrire avec l'IA » retravaille le
+  texte en cours. La proposition n'est enregistrée qu'au clic sur
+  « Enregistrer le brouillon ». Le brouillon est
   rangé dans Brouillons et s'envoie avec la même double validation. Un
   transfert reprend le texte du mail d'origine, sans ses pièces jointes.
 - **Rappels** : un rappel proposé par l'IA s'ajoute à Todoist ou s'ignore
@@ -241,6 +250,9 @@ stricte et une limite de 5 essais de mot de passe par quart d'heure.
 
 ## Déploiement sur un VPS
 
+Guide complet, pas à pas, avec la configuration OVH validée en réel :
+[DEPLOY.md](DEPLOY.md). Résumé :
+
 Prérequis : un petit VPS (1 vCPU, 1 Go de RAM suffisent) avec Docker et le
 plugin compose. Aucun port entrant n'est nécessaire : IMAP, SMTP, Telegram
 (long polling) et le LLM sont des connexions sortantes, et l'interface web
@@ -257,7 +269,8 @@ docker compose -f deploy/docker-compose.yml logs -f
 ```
 
 Au premier démarrage, les mails des 7 derniers jours sont importés en
-silence (indexés pour `/ask`, sans notification), puis le bot annonce son
+silence (indexés pour `/ask` et résumés par le LLM, sans notification ;
+`imap.triage_silent: false` pour ne pas les résumer), puis le bot annonce son
 démarrage sur Telegram.
 
 Mise à jour : `git pull`, puis `build` et `up -d` à nouveau. Les

@@ -42,7 +42,10 @@ func (s Sink) Deliver(ctx context.Context, f *imapwatch.Fetched) error {
 	}
 	m := a.toStore(p, f)
 	if f.Silent {
-		m.State, m.Delivery = store.StateSkipped, store.DeliverySilent
+		m.Delivery = store.DeliverySilent
+		if !a.cfg.IMAP.TriageSilent {
+			m.State = store.StateSkipped
+		}
 	}
 	id, inserted, err := a.st.InsertMessage(ctx, m, p.ThreadKeys(), parse.NormalizeSubject(p.Subject))
 	if err != nil {
@@ -52,7 +55,7 @@ func (s Sink) Deliver(ctx context.Context, f *imapwatch.Fetched) error {
 		"sha256", short(p.BodySHA256), "size", f.Size)
 	if inserted {
 		a.afterInsert(ctx, id, m)
-		if !f.Silent {
+		if !f.Silent || a.cfg.IMAP.TriageSilent {
 			a.Enqueue(id)
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Vodki/mailpilot/internal/config"
 	"github.com/Vodki/mailpilot/internal/llm"
 	"github.com/Vodki/mailpilot/internal/store"
 	"github.com/Vodki/mailpilot/internal/telegram/tgtest"
@@ -91,7 +92,7 @@ func TestAskWithoutHitsSkipsLLM(t *testing.T) {
 }
 
 func TestAskInStatusAndHelp(t *testing.T) {
-	h := newHarness(t)
+	h := newHarness(t, func(c *config.Config) { c.IMAP.TriageSilent = false })
 	h.start()
 	h.deliver("html_only.eml", true)
 	h.command("/status")

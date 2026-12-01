@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -72,5 +73,42 @@ func TestForwardFlow(t *testing.T) {
 	}
 	if rec := f.do("POST", "/ecrire", url.Values{"csrf": {f.csrf}, "c": {id}, "op": {"abandonner"}}, nil); rec.Header().Get("Location") != "/v/inbox" {
 		t.Fatalf("cancel: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestComposeWithAI(t *testing.T) {
+	f := newFixture(t)
+	f.login()
+	page := f.do("GET", "/ecrire", nil, nil).Body.String()
+	if !strings.Contains(page, "Rédiger avec l'IA") || !strings.Contains(page, `name="instructions"`) {
+		t.Fatalf("no AI button:\n%s", page)
+	}
+	// Without instructions the AI is not called.
+	rec := f.do("POST", "/ecrire", url.Values{"csrf": {f.csrf}, "op": {"ia"}}, nil)
+	if !strings.Contains(rec.Body.String(), "Dis à l&#39;IA ce que tu veux écrire") || len(f.comp.aiCalls) != 0 {
+		t.Fatalf("empty instructions: %d calls\n%s", len(f.comp.aiCalls), rec.Body.String())
+	}
+	// Recipients are optional for the AI and kept as typed; nothing is saved.
+	rec = f.do("POST", "/ecrire", url.Values{"csrf": {f.csrf}, "op": {"ia"}, "to": {"pierre@example.test"},
+		"instructions": {"demande le devis"}}, nil)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, "Texte de l&#39;IA : demande le devis") ||
+		!strings.Contains(body, `value="Objet IA"`) || !strings.Contains(body, `value="pierre@example.test"`) ||
+		!strings.Contains(body, "pas encore enregistré") || !strings.Contains(body, `value="demande le devis"`) {
+		t.Fatalf("AI result: %d\n%s", rec.Code, body)
+	}
+	if list, _ := f.st.ActiveCompositions(context.Background(), 10); len(list) != 0 {
+		t.Fatal("AI text must not be saved before Louis saves it")
+	}
+	// On a saved composition the AI text hides the send button until saved.
+	rec = f.do("POST", "/ecrire", url.Values{"csrf": {f.csrf}, "to": {"pierre@example.test"}, "subject": {"Devis"}, "body": {"Bonjour"}}, nil)
+	id := strings.TrimPrefix(rec.Header().Get("Location"), "/ecrire?c=")
+	body = f.do("POST", "/ecrire", url.Values{"csrf": {f.csrf}, "op": {"ia"}, "c": {id}, "to": {"pierre@example.test"},
+		"subject": {"Devis"}, "body": {"Bonjour"}, "instructions": {"plus poli"}}, nil).Body.String()
+	if strings.Contains(body, "Envoyer…") || !strings.Contains(body, "Réécrire avec l'IA") || !strings.Contains(body, `name="c" value="`+id+`"`) {
+		t.Fatalf("unsaved AI text on a saved draft:\n%s", body)
+	}
+	if last := f.comp.aiCalls[len(f.comp.aiCalls)-1]; last.Body != "Bonjour" || last.Subject != "Devis" {
+		t.Fatalf("current text not passed to the AI: %+v", last)
 	}
 }

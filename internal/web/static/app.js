@@ -198,7 +198,13 @@ document.addEventListener('submit', (e) => {
   if (form.closest('.toolbar')) { e.preventDefault(); runAction(form); return; }
   if (form.matches('.send-form')) { e.preventDefault(); prepareSend(form); return; }
   if (form.matches('[data-ask]')) { e.preventDefault(); ask(form); return; }
-  if (form.matches('[data-ajax]')) { e.preventDefault(); ajaxForm(form); }
+  if (form.matches('[data-ajax]')) { e.preventDefault(); ajaxForm(form); return; }
+  // « Rédiger avec l'IA » is a plain form post: show that the AI is writing.
+  const box = form.closest('.compose');
+  if (box && e.submitter && e.submitter.value === 'ia') {
+    box.classList.add('busy');
+    box.dataset.busyText = 'L\'IA rédige…';
+  }
 });
 
 // ---------- « Demander à ta boîte » ----------
