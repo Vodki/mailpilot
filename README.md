@@ -226,6 +226,16 @@ Ce que tu peux faire depuis l'interface :
 - **Rechercher** (touche `/`) par mots, par expéditeur (`de:pierre`) et par
   date (`avant:15/11`, `après:01/11/2026`), dans tous les mails que
   mailpilot a enregistrés, y compris ceux que tu as archivés.
+- **Être notifié** sur ton téléphone ou ton ordinateur à chaque mail que
+  l'IA juge urgent ou important, sans Telegram ni app native : la cloche en
+  haut de l'interface active le Web Push sur l'appareil. Titre : priorité et
+  expéditeur ; texte : objet et résumé ; un toucher ouvre le mail. Sur
+  iPhone (iOS 16.4+), il faut ouvrir l'interface en HTTPS, l'ajouter à
+  l'écran d'accueil et activer depuis cette icône (détails dans
+  [DEPLOY.md](DEPLOY.md), « Notifications sur iPhone »). La clé VAPID est
+  créée au premier démarrage et gardée dans la base
+  (`MAILPILOT_VAPID_PRIVATE_KEY` pour la fixer soi-même) ;
+  `web.push.enabled: false` coupe tout.
 - **Demander à ta boîte** : une question en français (« combien je dois
   payer pour l'électricité ? »). La recherche trouve les mails, l'IA répond
   à partir d'eux seuls, et chaque source citée est vérifiée parmi eux et

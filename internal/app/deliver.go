@@ -82,6 +82,7 @@ func (a *App) deliver(ctx context.Context, m *store.Message, t *analysis.Triage,
 		return
 	}
 	if ok {
+		a.pushImmediate(ctx, m, t, eff)
 		text := a.formatImmediate(m, t, eff, a.notifyLines(ctx, m))
 		sent, err := a.send(ctx, text, telegram.SendOptions{Markup: a.messageKeyboard(ctx, m, t)})
 		if err != nil {

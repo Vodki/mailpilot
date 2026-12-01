@@ -22,11 +22,21 @@
   </form>
   <div class="account" title="Compte surveillé">{{.Account}}</div>
   <div class="live" id="live" title="Mise à jour en direct"><i></i><span>En direct</span></div>
+  {{if pushKey}}<button type="button" class="ghost bell" id="push-toggle" aria-label="Notifications" aria-controls="push" aria-expanded="false" hidden><svg aria-hidden="true"><use href="/static/icons.svg#bell"></use></svg></button>{{end}}
   <form method="post" action="/logout" class="logout">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <button type="submit" class="ghost">Déconnexion</button>
   </form>
 </header>
+{{with pushKey}}<div class="push-panel" id="push" data-key="{{.}}" hidden>
+  <p class="push-state" id="push-state"></p>
+  <div class="push-buttons">
+    <button type="button" data-push="abonner" hidden>Activer les notifications</button>
+    <button type="button" class="tool small-btn" data-push="tester" hidden>Envoyer un test</button>
+    <button type="button" class="ghost small-btn" data-push="desabonner" hidden>Couper sur cet appareil</button>
+    <button type="button" class="ghost small-btn" data-push="fermer">Fermer</button>
+  </div>
+</div>{{end}}
 <div class="shell">
   <nav class="side" id="nav">{{template "nav" .}}</nav>
   <section class="list" id="list" aria-label="{{.ViewTitle}}">{{template "listcol" .}}</section>

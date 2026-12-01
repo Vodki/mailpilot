@@ -38,6 +38,7 @@ type Deps struct {
 	Mailbox   Mailbox   // nil: everything shows as read and actions are off
 	Composer  Composer  // nil: no replies, sends or reminder buttons
 	Assistant Assistant // nil: no « Demander à ta boîte »
+	Push      Pusher    // nil: no notifications
 	Log       *slog.Logger
 	Version   string
 	Now       func() time.Time
@@ -50,6 +51,7 @@ type Server struct {
 	mb      Mailbox
 	comp    Composer
 	ask     Assistant
+	push    Pusher
 	log     *slog.Logger
 	version string
 	now     func() time.Time
@@ -76,11 +78,17 @@ func New(d Deps) (*Server, error) {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	tpl, err := template.New("").Funcs(funcs).ParseFS(templatesFS, "templates/*.html")
+	// pushKey is the VAPID public key the pages subscribe with ("" = off).
+	pushKey := ""
+	if d.Push != nil {
+		pushKey = d.Push.PublicKey()
+	}
+	tpl, err := template.New("").Funcs(funcs).Funcs(template.FuncMap{"pushKey": func() string { return pushKey }}).
+		ParseFS(templatesFS, "templates/*.html")
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: d.Config, st: d.Store, mb: d.Mailbox, comp: d.Composer, ask: d.Assistant, log: d.Log.With("component", "web"),
+	s := &Server{cfg: d.Config, st: d.Store, mb: d.Mailbox, comp: d.Composer, ask: d.Assistant, push: d.Push, log: d.Log.With("component", "web"),
 		version: d.Version, now: d.Now, tpl: tpl, limiter: newLimiter()}
 	if u, err := url.Parse(d.Config.Web.PublicURL); err == nil && u.Scheme == "https" {
 		s.secure = true
@@ -161,6 +169,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /recherche", s.auth(s.searchPage))
 	mux.HandleFunc("POST /demander", s.auth(s.askAction))
 	mux.HandleFunc("GET /aujourdhui", s.auth(s.todayPage))
+	mux.HandleFunc("POST /notifications", s.auth(s.pushAction))
 	return securityHeaders(mux)
 }
 

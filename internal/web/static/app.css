@@ -38,6 +38,14 @@ button.ghost:hover { background: var(--hover); color: var(--text); }
 .live i { width: 8px; height: 8px; border-radius: 50%; background: var(--low); }
 .live.on i { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
 .logout { margin: 0; }
+.bell { display: inline-flex; align-items: center; padding: 6px 8px; }
+.bell svg { width: 18px; height: 18px; }
+.bell.on { color: var(--accent); }
+.bell[hidden], .push-buttons [hidden] { display: none; }
+.push-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 16px; background: var(--accent-soft); border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.push-panel[hidden] { display: none; }
+.push-state { margin: 0; flex: 1 1 280px; }
+.push-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* layout */
 .shell { display: grid; grid-template-columns: 232px minmax(320px, 420px) 1fr; height: calc(100vh - 56px); }
