@@ -148,7 +148,9 @@ par heure. `/pause` coupe tout à distance.
 Sur ta machine, avec un abonnement Claude : `claude setup-token`, puis copie
 le jeton dans `CLAUDE_CODE_OAUTH_TOKEN`. Une clé `ANTHROPIC_API_KEY`
 fonctionne aussi (facturation à l'usage). Les modèles, l'effort et le budget
-maximal par appel se règlent dans `llm.tasks`. `/status` affiche le coût du
+maximal par appel se règlent dans `llm.tasks`. Par défaut, le tri et le
+résumé des mails utilisent Claude Haiku 5.5 (rapide et très peu cher), la
+rédaction et « Demander à ta boîte » Claude Opus 5.5. `/status` affiche le coût du
 jour.
 
 ### 6. Ton profil et tes règles
