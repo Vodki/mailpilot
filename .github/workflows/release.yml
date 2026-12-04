@@ -90,7 +90,7 @@ jobs:
       - name: Vérifier le site
         run: |
           for i in $(seq 1 12); do
-            curl -fsS -m 10 -o /dev/null https://mailpilot.louis-sylvestre.dev/login && { echo "mailpilot prêt"; exit 0; }
+            curl -fsS -m 10 -o /dev/null https://mailpilot.louis-sylvestre.cloud/login && { echo "mailpilot prêt"; exit 0; }
             sleep 5
           done
           echo "::error::mailpilot ne répond pas après le déploiement"; exit 1
